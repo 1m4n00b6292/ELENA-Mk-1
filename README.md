@@ -259,8 +259,9 @@ results and a `>` prompt. Type `help` for the full list.
 | System | `help`, `stat`, `top`, `selftest`, `faults`, `crc <text>`, `wdtstall`, `reboot` |
 | IMU / SPI3 | `imu [reset]`, `imustream [hz]`, `spi <cs 1-3> <hex bytes>` |
 | CAN | `cantx <id> [bytes]`, `canburst <n>`, `canmon`, `canping [count] [n]`, `canmode normal\|silent\|loop`, `canrecover` |
-| Wheel drivers | `drv [clear]`, `drvspeed <n> <rpm> [s]`, `drvduty <n> <%> [s]`, `drvctl enable\|disable\|estop\|clear [n]`, `drvenc <n>`, `drvparam <n> read <idx> \| write <idx> <value> \| save` |
+| Wheel drivers (raw, refused while armed) | `drv [clear]`, `drvspeed <n> <rpm> [s]`, `drvduty <n> <%> [s]`, `drvctl enable\|disable\|estop\|clear [n]`, `drvenc <n>`, `drvparam <n> read <idx> \| write <idx> <value> \| save` |
 | Pi link (L4) | `link [clear\|raw]`, `linkmon`, `status` |
+| Control (L5) | `arm`, `disarm`, `estop`, `clear [hexmask]`, `drive <vx mm/s> <wz mrad/s> [s]`, `wheel <n> <rpm> [s]`, `ctl [spi\|uart]` (which link owns motion), `stream <hz>` (CSV) |
 | Parameters (L4) | `param [list]`, `param get <id\|name>`, `param set <id\|name> <value>`, `param save`, `param defaults` |
 
 ---
