@@ -11,7 +11,7 @@ Raspberry Pi (developed against a Pi 5) and the robot's low-level hardware:
 The firmware runs on **FreeRTOS** and is built in layers (L1 BSP → L2 RTOS + bus drivers → L3 device drivers →
 L4 Pi link + parameters → L5 control). The current version is **0.5.0 (L5)**: the control task arms the robot, turns twist commands into
 wheel speeds with ramps, and runs the fault manager. The math behind it is written up in
-[`firmware/docs/control_math.html`](firmware/docs/control_math.html).
+[`Department of Software Engineering/docs/control_math.html`](Department%20of%20Software%20Engineering/docs/control_math.html).
 
 ---
 
@@ -35,7 +35,7 @@ wheel speeds with ramps, and runs the fault manager. The math behind it is writt
 
 ## Hardware
 
-Schematic: [`ELENA_Mk_1.pdf`](ELENA_Mk_1.pdf) (KiCad 10, five sheets: top level, Protection, DC_Power,
+Schematic: [`ELENA_Mk_1.pdf`](Department%20of%20Administration%20Services/ELENA_Mk_1.pdf) (KiCad 10, five sheets: top level, Protection, DC_Power,
 MCU_STM32H562RGT6, CAN_TRANSCEIVER).
 
 ### Block overview
@@ -100,7 +100,7 @@ The +5V rail is connected to the Pi header's 5V pin, so the HAT can power the Pi
 
 ### IMU
 
-TDK ICM-42688-P on SPI3 / CS1 (datasheet: [`ds-000347-icm-42688-p-v1.6.pdf`](ds-000347-icm-42688-p-v1.6.pdf)).
+TDK ICM-42688-P on SPI3 / CS1 (datasheet: [`ds-000347-icm-42688-p-v1.6.pdf`](Department%20of%20Administration%20Services/ds-000347-icm-42688-p-v1.6.pdf)).
 Default setup: accel ±4 g, gyro ±500 dps, both at 1 kHz ODR, low-noise mode. J4 has no interrupt line, so the
 firmware polls it every 1 ms with a 14-byte burst read (about 20 µs at 6 MHz).
 
@@ -345,12 +345,12 @@ themselves when the cause goes away; several faults are shown one after the othe
 **Requirements:** STM32CubeMX (STM32CubeH5 package), Arm GNU toolchain (`arm-none-eabi-gcc`), CMake ≥ 3.22,
 Ninja, and an ST-Link (or STM32CubeProgrammer). VS Code with the STM32 extension or STM32CubeIDE also work.
 
-1. Open `firmware/ELENA_Mk1_FW_V1.ioc` in STM32CubeMX and **Generate Code** (toolchain: CMake). This creates the
+1. Open `Department of Software Engineering/ELENA_Mk1_FW_V1.ioc` in STM32CubeMX and **Generate Code** (toolchain: CMake). This creates the
    HAL drivers, startup file, `cmake/stm32cubemx/` and the CMake presets that the top-level `CMakeLists.txt` uses.
    The FreeRTOS kernel is vendored in `Middlewares/Third_Party/FreeRTOS` and is not managed by CubeMX.
 2. Build:
    ```sh
-   cd firmware
+   cd "Department of Software Engineering"
    cmake --preset Debug
    cmake --build --preset Debug
    ```
@@ -370,7 +370,7 @@ To decode a fault dump: `arm-none-eabi-addr2line -e build/Debug/ELENA_Mk1_FW_V1.
 Hardware-independent code is tested on a PC with a normal C compiler (gcc, clang or MSVC; not the ARM toolchain):
 
 ```sh
-cd firmware
+cd "Department of Software Engineering"
 cmake -S tests/host -B build-host
 cmake --build build-host
 ctest --test-dir build-host --output-on-failure
@@ -390,7 +390,7 @@ Five tests, all must pass:
 
 ## Pi-side tool: `elena_link.py`
 
-`firmware/tools/pi_link/elena_link.py` drives the SPI link from the Pi for testing.
+`Department of Software Engineering/tools/pi_link/elena_link.py` drives the SPI link from the Pi for testing.
 
 ```sh
 sudo apt install python3-spidev python3-libgpiod
@@ -413,7 +413,7 @@ Options: `--hz` SPI clock (default 4 MHz), `--no-drdy` (fixed 1 ms wait instead 
 
 ## Bench tests
 
-[`firmware/docs/BENCH_TESTS.md`](firmware/docs/BENCH_TESTS.md) has a step-by-step test plan per firmware layer, with
+[`Department of Software Engineering/docs/BENCH_TESTS.md`](Department%20of%20Software%20Engineering/docs/BENCH_TESTS.md) has a step-by-step test plan per firmware layer, with
 expected console output, checkboxes and a results log. Run every test of a layer before moving to the next.
 
 | Layer | Tests |
@@ -427,7 +427,7 @@ Common setup: bench supply (no Pi needed until L4), ST-Link on SWD, USB-UART on 
 
 ### F103 CAN tester / UNIDRIVE emulator
 
-[`firmware/tools/can_tester_f103/`](firmware/tools/can_tester_f103/README.md) turns an STM32F103C8 + TJA1051T board
+[`Department of Software Engineering/tools/can_tester_f103/`](Department%20of%20Software%20Engineering/tools/can_tester_f103/README.md) turns an STM32F103C8 + TJA1051T board
 into a second CAN node for the L2 tests (ACK, logging, burst checks, echo mode for `canping`) and an emulator of
 the four UNIDRIVE wheel drivers for L3, so the driver code can be tested before the real driver boards exist. Its
 README covers wiring, CubeMX setup and commands.
@@ -439,9 +439,14 @@ README covers wiring, CubeMX setup and commands.
 ```
 .
 ├── README.md
-├── ELENA_Mk_1.pdf                    Schematic
-├── ds-000347-icm-42688-p-v1.6.pdf    ICM-42688-P datasheet
-└── firmware/
+├── LICENSE
+├── Pictures/                         Board renders and layout screenshots
+├── Department of Administration Services/
+│   ├── ELENA_Mk_1.pdf                Schematic
+│   └── ds-000347-icm-42688-p-v1.6.pdf  ICM-42688-P datasheet
+├── Department of Electrical Engineering/
+│   └── ELENA_Mk1/                    KiCad project, Gerbers (ELENA_Mk_1_FAB)
+└── Department of Software Engineering/   Firmware
     ├── ELENA_Mk1_FW_V1.ioc           STM32CubeMX project
     ├── CMakeLists.txt
     ├── STM32H562xx_FLASH.ld          Linker script
