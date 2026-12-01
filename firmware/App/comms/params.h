@@ -1,0 +1,70 @@
+/**
+ * @file    params.h
+ * @brief   L4: parameter table shared by SPI (SET_PARAM / GET_PARAM / SAVE_PARAMS) and the console
+ *          (`param`). Values are f32, each with a range and a default. Stored in the last 8 KB flash
+ *          sector (bank 2) with a CRC; a bad or missing block loads the defaults and sets
+ *          params_invalid() (fault PARAM_INVALID, cleared by a successful save).
+ *
+ * The table and range checks are pure code (tests/host); flash access is in params_flash.c.
+ * Ids are stable: never renumber, only append. Values marked "L5" are used by the control layer.
+ */
+#ifndef ELENA_PARAMS_H
+#define ELENA_PARAMS_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+typedef enum {
+    P_TABLE_VERSION = 0,    /* read only */
+    P_TRACK_WIDTH_MM,       /* L5 skid-steer: distance between left and right wheel centres */
+    P_WHEEL_DIAM_MM,        /* L5 kinematics */
+    P_ENC_CPR,              /* encoder counts per wheel revolution (after the gearbox) */
+    P_MAX_WHEEL_RPM,        /* L5 command clamp */
+    P_ACCEL_MAX,            /* mm/s^2, used when DRIVE_TWIST accel_max is 0 */
+    P_CMD_STALE_MS,         /* CMD_STALE fault */
+    P_HOST_TIMEOUT_MS,      /* HOST_TIMEOUT fault */
+    P_DRV_OFFLINE_MS,       /* DRVn_OFFLINE fault */
+    P_VBUS_LOW_V,           /* VBUS_LOW fault */
+    P_VBUS_HIGH_V,          /* VBUS_HIGH fault */
+    P_TILT_MAX_DEG,         /* TILT fault */
+    P_TILT_TIME_MS,
+    P_IMU_ACCEL_FS,         /* 0 16 g, 1 8 g, 2 4 g, 3 2 g (applied at the next boot) */
+    P_IMU_GYRO_FS,          /* 0 2000, 1 1000, 2 500, 3 250, 4 125 dps (next boot) */
+    P_SPARE_15,             /* placeholder so the table can grow without a format change */
+    P_COUNT
+} param_id_t;
+
+typedef enum { PRM_OK = 0, PRM_UNKNOWN = 1, PRM_RANGE = 2, PRM_READONLY = 3, PRM_ARMED = 4 } prm_status_t;
+
+typedef struct {
+    const char *name;
+    float       def, min, max;
+    bool        read_only;
+    const char *unit;
+} param_info_t;
+
+/** Load from flash (or defaults). Call once at boot, before anything reads a parameter. */
+void params_init(void);
+
+float          param_get(param_id_t id);
+prm_status_t   param_get_checked(uint16_t id, float *value);
+/** Set in RAM. Range-checked. Use params_save() to keep it across a reboot. */
+prm_status_t   param_set(uint16_t id, float value);
+const param_info_t *param_info(uint16_t id);   /**< NULL for an unknown id */
+void           params_defaults(void);          /**< RAM only */
+
+/** Write all values to flash. @return true on success (also clears params_invalid). Blocks ~20 ms. */
+bool params_save(void);
+/** The flash block was missing or failed its CRC at boot, defaults are in use. */
+bool params_invalid(void);
+/** Number of saves done (this boot) and of the stored block (lifetime counter in flash). */
+uint32_t params_save_count(void);
+
+/* ---- pure helpers, also used by tests/host ---- */
+#define PARAMS_MAGIC     0x50524D31u   /* "PRM1" */
+#define PARAMS_BLOB_LEN  (16u + 4u * (uint32_t)P_COUNT + 16u)   /* header + values + crc, multiple of 16 */
+/** Serialise / check the flash image. */
+void params_blob_build(uint8_t blob[PARAMS_BLOB_LEN], const float values[P_COUNT], uint32_t save_count);
+bool params_blob_parse(const uint8_t blob[PARAMS_BLOB_LEN], float values[P_COUNT], uint32_t *save_count);
+
+#endif /* ELENA_PARAMS_H */
