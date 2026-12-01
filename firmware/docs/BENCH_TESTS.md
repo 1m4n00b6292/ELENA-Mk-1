@@ -655,3 +655,176 @@ Result: 2026-12-01, 0.4.0, PASS.
 - [x] SPI at 500 frames/s, CAN at full load and the IMU at 1 kHz together, nothing lost.
 
 Result: 2026-12-01, 0.4.0, PASS. Nothing lost on SPI, CAN or the IMU with all three at load.
+
+---
+
+## L5: control (state machine, kinematics, fault manager)
+
+Files: `App/control/ctl_core.*` (pure C: kinematics, ramps, tilt, faults, state machine), `App/app/control_task.*`
+(100 Hz task, priority 5), `App/app/link_app.c` (SPI commands now go to the control task), new console commands in
+`App/app/link_console.c`, `tools/pi_link/elena_link.py` (`arm`, `disarm`, `drive`, `wheels`, `teleop`).
+Firmware version `0.5.0`. The equations are in the control write-up (`docs/control_math.html`, open it in a browser).
+
+What changes for you:
+
+- The control task sends SPEED_CMD to all four drivers **all the time** (100 Hz), MODE coast while DISARMED, brake
+  in FAULT / ESTOP. So `drv` shows `tx` counters climbing even when nothing moves, and the drivers never hit their
+  own command timeout.
+- **Only one link owns motion** (`ctl spi` default, `ctl uart` for the console). ESTOP, CLEAR and disarm work
+  from both.
+- The L3 commands that talk to the drivers directly (`drvspeed`, `drvduty`, `drvctl`, `drvenc`, `drvparam`,
+  `cantx`, `canburst`, `canping`, `canmode`, `selftest`) only run while **not ARMED**; the control task pauses its
+  CAN output while they run. After `selftest` (CAN loopback for a moment) run `clear`.
+- **D5 (LED_2) is the ARMED LED**: steady on while ARMED; while disarmed it still flickers on console RX.
+- The IWDG is now kicked only while the control task is stepping: a stalled control task resets the MCU.
+- `spare15` (parameter 15) is now `wheel_invert`: bit n-1 set = wheel n's setpoint is negated (motor mounted
+  mirrored). Default 0. Your saved block keeps working.
+
+Host-side unit tests: `ctest` now runs 5 tests; the new `ctl` test (37 checks) covers the kinematics (spec example
+500 mm/s, -0.2 rad/s gives left 68.75 rpm, right 58.57 rpm), saturation keeping the turn radius, ramps, tilt, and
+every fault scenario below on a simulated clock.
+
+Setup as in L4: F103 emulator `emu 0 on`, IMU on 3.3 V, Pi on the header. `param list` must show the defaults
+(track_width 400, wheel_diam 150, max_wheel_rpm 300, accel_max 1000).
+
+Numbers to expect with the defaults (D = 150 mm, W = 400 mm): 1 rpm = 7.854 mm/s of wheel surface.
+`drive 500 0` gives 63.66 rpm (setpoint 637) on all wheels; `drive 0 1000` (1 rad/s spin) gives -25.46 / +25.46 rpm
+(left / right); `drive 500 -200` gives left 68.75, right 58.57 rpm. Acceleration 1000 mm/s² means 0 to 500 mm/s in
+0.5 s.
+
+### L5-1 Boot and idle output
+
+1. Flash, reset. Banner `0.5.0`, self-test passes. `top`: new task `ctrl`, stacks fine.
+2. After 2 s: `status` says `state DISARMED, motion owned by SPI (Pi)`, faults none (or only PARAM_INVALID if you
+   never saved, `param save` once), `output: mode coast`, `control step max` under 100 µs.
+3. `drv`: all four nodes `online yes`, `disabled`, `tx` counters rising about 100 per second each.
+4. Wait 10 s: no node goes to fault (no command timeout on the emulator), LED_3 dark.
+
+- [ ] DISARMED with coast commands streaming, nothing faults by itself.
+
+Result:
+
+### L5-2 ARM and DISARM from the console
+
+1. `arm` → `ARM refused: this link does not own motion`. `ctl uart` → `motion owned by UART (console)`.
+2. `arm` → `ARMED`. D5 steady on. `drv`: nodes `enabled`. `status`: `mode speed`, setpoints 0.
+3. `drvspeed 1 50 1` → `refused while ARMED`. `ctl spi` → `refused while ARMED`.
+4. `disarm` → nodes `disabled`, D5 off, `mode coast`.
+
+- [ ] Ownership enforced, ARM enables the drivers, DISARM disables them.
+
+Result:
+
+### L5-3 Driving and the kinematics
+
+1. `ctl uart`, `arm`, `stream 5`.
+2. `drive 500 0 3`: the stream shows `vx` climbing 0 → 500 in about 0.5 s, `rpm1..4` about 636 (63.6 rpm, the
+   emulator follows the setpoint). After 3 s it ramps back to 0 in 0.5 s.
+3. `drive 0 1000 3`: wheels 1 and 3 about -255, wheels 2 and 4 about +255 (spin left / counter-clockwise).
+4. `drive 500 -200 3`: wheels 1, 3 about 688, wheels 2, 4 about 586 (right turn, the spec example).
+5. `drive 5000 0 2`: clamped, all wheels 3000 (300 rpm = max_wheel_rpm).
+6. `wheel 2 60 2`: only wheel 2 at 600, others 0. `stream 0`, `disarm`.
+
+- [ ] Wheel speeds match the numbers above within the emulator's resolution; ramps take the expected time.
+
+Result:
+
+### L5-4 Stale command
+
+1. `arm`, `stream 5`, `drive 300 0` (once, no seconds).
+2. About 200 ms later: faults show `CMD_STALE` (0x2), vx ramps 300 → 0, state stays ARMED.
+3. `drive 300 0 2`: CMD_STALE gone while commands keep coming. `stream 0`, `disarm`.
+
+- [ ] A missing command stops the robot without disarming it.
+
+Result:
+
+### L5-5 E-stop and clear
+
+1. Console (owns motion): `arm`, `drive 300 0 10`. While it runs, on the Pi: `python3 elena_link.py estop` → OK.
+   The console run ends with `refused (no longer ARMED)`.
+2. `status`: `ESTOP`, faults `ESTOP`, mode brake; `drv` nodes `estop`; LED_3 code 1-2.
+3. `arm` → refused (`not DISARMED`). `clear` → `state DISARMED`, faults none within about 0.3 s; nodes `disabled`.
+4. Console `estop` (DISARMED is fine) → ESTOP. Pi `clear` → DISARMED.
+
+- [ ] E-stop from either link stops everything and latches until CLEAR.
+
+Result:
+
+### L5-6 Driver lost while driving
+
+1. `arm`, `drive 300 0 10`. During the run, F103 `emu 2 off`.
+2. Within 30 ms (one or two control steps): `FAULT`, faults `DRV2_OFFLINE`, all wheels mode brake.
+3. `clear` while node 2 is still off: stays FAULT. `emu 2 on`, `clear`: DISARMED.
+
+- [ ] One silent driver brakes all four; the fault only clears once the driver is back.
+
+Result:
+
+### L5-7 Tilt
+
+1. DISARMED, board flat. Tilt it more than 30° and hold: after about 0.3 s (filter + 200 ms) `TILT`, state FAULT.
+2. A quick knock or a short tilt (under 0.2 s) must NOT trigger it.
+3. Level again, `clear` → DISARMED.
+
+- [ ] TILT needs a sustained tilt and clears with CLEAR_FAULTS.
+
+Result:
+
+### L5-8 Bus voltage
+
+1. `param set vbus_low 25` (the emulator reports 24.00 V): `VBUS_LOW` after 100 ms, FAULT.
+2. `param set vbus_low 20`, `clear` → DISARMED. `param set vbus_high 23` → `VBUS_HIGH`, FAULT.
+   `param set vbus_high 30`, `clear`.
+3. Do not `param save` the test values.
+
+- [ ] Both limits trip and clear.
+
+Result:
+
+### L5-9 Driving from the Pi
+
+1. Console `ctl spi`. Pi: `python3 elena_link.py drive 300 0 -t 3 --arm`: ARM OK, the printed lines show state ARMED
+   and wheel speeds about 38.2 rpm (300 mm/s), refused 0, DISARM OK at the end.
+2. Console `drive 300 0` → refused (SPI owns motion).
+3. Pi `python3 elena_link.py teleop`: w/a/s/d change the wheel speeds as expected, space stops, q disarms.
+4. Pi `wheels 60 60 60 60 -t 2 --arm`: all wheels about 60 rpm.
+
+- [ ] Pi arms, drives, and disarms; the console cannot interfere.
+
+Result:
+
+### L5-10 Host timeout (needs a rebuild)
+
+1. In `config.h` set `CFG_HOST_WDT_ENABLE 1`, build and flash. `ctl spi`.
+2. Pi `arm` (the script exits right after). 500 ms later the console `status` shows `HOST_TIMEOUT`, DISARMED.
+3. Pi `arm` → REFUSED. Pi `clear`, then `arm` → OK. Pi `disarm`.
+4. With the console owning motion (`ctl uart`) the Pi may be silent: no HOST_TIMEOUT.
+5. Put `CFG_HOST_WDT_ENABLE` back to 0 for bench work if you like (1 is the setting for the robot).
+
+- [ ] Losing the Pi stops and disarms the robot; it does not re-arm by itself.
+
+Result:
+
+### L5-11 Turnaround profile and full load
+
+1. `link clear`. Pi `poll -n 10000 -r 500`, then H562 `link`. Note the new line
+   `turnaround worst case by step: wake .., wait for SPI done .., handle + build .., re-arm DMA ..`.
+   Target: `turnaround max` under 200 µs (telemetry is now copied from the control task's snapshot).
+2. Pi `teleop` for one minute of driving while console `imu reset`, `drv clear` were done before.
+   Afterwards `imu` late 0 or a handful, `drv` refused 0, `link` errors 0, `status` control step max under 200 µs.
+
+- [ ] Turnaround numbers recorded; nothing lost with control, SPI, CAN and IMU all running.
+
+Result:
+
+### L5-12 Wheel directions (real drivers only)
+
+On the real robot, wheels off the ground: `ctl uart`, `arm`, `wheel 1 20 2`, then 2, 3, 4. Each wheel must turn
+**forward** (robot would move forward). For every wheel that turns backwards, set its bit in `wheel_invert`
+(wheel 1 = 1, 2 = 2, 3 = 4, 4 = 8; e.g. right side mirrored = 10), `param save`, repeat. With the emulator:
+`param set wheel_invert 10` then `drive 300 0 2` gives setpoints +, -, +, - (check with `status`); set it back to 0.
+
+- [ ] All four wheels turn forward for a positive command.
+
+Result:

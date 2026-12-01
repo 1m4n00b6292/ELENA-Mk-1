@@ -24,7 +24,7 @@ static const param_info_t info[P_COUNT] = {
     [P_TILT_TIME_MS]    = { "tilt_time",       200.0f,        0,     5000,   false, "ms"    },
     [P_IMU_ACCEL_FS]    = { "imu_accel_fs",    2.0f,          0,     3,      false, "enum"  },
     [P_IMU_GYRO_FS]     = { "imu_gyro_fs",     2.0f,          0,     4,      false, "enum"  },
-    [P_SPARE_15]        = { "spare15",         0.0f,          -1e9f, 1e9f,   false, ""      },
+    [P_WHEEL_INVERT]    = { "wheel_invert",    0.0f,          0,     15,     false, "mask"  },
 };
 
 static float values[P_COUNT];

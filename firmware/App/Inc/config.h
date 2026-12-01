@@ -11,7 +11,7 @@
 
 /* ---------------------------------------------------------------- Build info */
 
-#define FW_VERSION_STR              "0.4.0"   /* 0.1 = L1 BSP, 0.2 = L2 RTOS + bus drivers, 0.3 = L3 device drivers, 0.4 = L4 Pi link + params */
+#define FW_VERSION_STR              "0.5.0"   /* 0.1 L1 BSP, 0.2 L2 RTOS + bus drivers, 0.3 L3 device drivers, 0.4 L4 Pi link + params, 0.5 L5 control */
 
 /* ---------------------------------------------------------------- Faults (L1 BSP) */
 

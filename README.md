@@ -9,8 +9,9 @@ Raspberry Pi (developed against a Pi 5) and the robot's low-level hardware:
 - The board takes a **24 V-class supply** and generates 5 V (also fed to the Pi) and 3.3 V on board.
 
 The firmware runs on **FreeRTOS** and is built in layers (L1 BSP → L2 RTOS + bus drivers → L3 device drivers →
-L4 Pi link + parameters → L5 control). The current version is **0.4.0 (L4)**: the Pi link, telemetry and the
-parameter store work; motion commands over SPI are refused until the L5 control layer lands.
+L4 Pi link + parameters → L5 control). The current version is **0.5.0 (L5)**: the control task arms the robot, turns twist commands into
+wheel speeds with ramps, and runs the fault manager. The math behind it is written up in
+[`firmware/docs/control_math.html`](firmware/docs/control_math.html).
 
 ---
 
@@ -122,17 +123,18 @@ STM32CubeMX project (`ELENA_Mk1_FW_V1.ioc`) with CMake, HAL, and a vendored **Fr
 Pure code (`spi_proto.c`, `unidrive_proto.c`, `params.c`, `crc_sw.c`) has no HAL or RTOS dependency and is unit
 tested on a PC.
 
-### Tasks (firmware 0.4.0)
+### Tasks (firmware 0.5.0)
 
 | Task | Priority | Job |
 | --- | --- | --- |
 | `link` | 6 | SPI1 slave link to the Pi: validate each frame, answer, re-arm DMA, raise DRDY |
+| `ctrl` | 5 | Every 10 ms: state machine (DISARMED / ARMED / FAULT / ESTOP), twist → wheel rpm with ramps, fault manager, send SPEED_CMD to all four drivers |
 | `imu` | 4 | Poll the ICM-42688-P at 1 kHz, publish the latest sample, re-check WHO_AM_I every 100 ms |
 | `canrx` | 3 | Hand each received CAN frame to the UNIDRIVE driver |
 | `boot` | 2 | Start bus drivers, load parameters, run the self-test, start the other tasks, then run the console shell |
 | `hb` | 1 | Every 20 ms: kick the IWDG, update LED blink codes; toggle the heartbeat LED at 1 Hz |
 
-L5 adds the control task (state machine, kinematics, fault manager).
+The control core (`App/control/ctl_core.c`) is pure C and unit tested on a PC.
 
 ### Boot self-test
 
@@ -154,7 +156,7 @@ with `selftest`.
 | `CFG_FAULT_RESET` | After a CPU fault: 1 = reset, 0 = halt and blink LED_3 so a debugger can attach |
 | `CFG_TRAP_DIV_BY_ZERO` | Trap integer divide by zero as a UsageFault |
 | `CFG_DRV_EXPECTED_MASK` | Which wheel driver nodes must be present (0x0F = all four) |
-| `CFG_LED_UART_RX` | LED_2 flashes on console RX (until L5 uses it for ARMED) |
+| `CFG_LED_UART_RX` | LED_2 also flickers on console RX (normally LED_2 = ARMED) |
 | `CFG_TEST_FAULT`, `CFG_TEST_IWDG` | Bench-only: deliberate BusFault / hang 5 s after boot |
 
 Enable both watchdogs before running on the robot.
@@ -257,8 +259,9 @@ results and a `>` prompt. Type `help` for the full list.
 | System | `help`, `stat`, `top`, `selftest`, `faults`, `crc <text>`, `wdtstall`, `reboot` |
 | IMU / SPI3 | `imu [reset]`, `imustream [hz]`, `spi <cs 1-3> <hex bytes>` |
 | CAN | `cantx <id> [bytes]`, `canburst <n>`, `canmon`, `canping [count] [n]`, `canmode normal\|silent\|loop`, `canrecover` |
-| Wheel drivers | `drv [clear]`, `drvspeed <n> <rpm> [s]`, `drvduty <n> <%> [s]`, `drvctl enable\|disable\|estop\|clear [n]`, `drvenc <n>`, `drvparam <n> read <idx> \| write <idx> <value> \| save` |
+| Wheel drivers (raw, refused while armed) | `drv [clear]`, `drvspeed <n> <rpm> [s]`, `drvduty <n> <%> [s]`, `drvctl enable\|disable\|estop\|clear [n]`, `drvenc <n>`, `drvparam <n> read <idx> \| write <idx> <value> \| save` |
 | Pi link (L4) | `link [clear\|raw]`, `linkmon`, `status` |
+| Control (L5) | `arm`, `disarm`, `estop`, `clear [hexmask]`, `drive <vx mm/s> <wz mrad/s> [s]`, `wheel <n> <rpm> [s]`, `ctl [spi\|uart]` (which link owns motion), `stream <hz>` (CSV) |
 | Parameters (L4) | `param [list]`, `param get <id\|name>`, `param set <id\|name> <value>`, `param save`, `param defaults` |
 
 ---
@@ -309,7 +312,7 @@ the defaults and raises `PARAM_INVALID` until the next successful save. IDs are 
 | 12 | tilt_time | 200 | 0–5000 | ms |
 | 13 | imu_accel_fs | 2 (±4 g) | 0–3 | 0 = 16 g … 3 = 2 g, next boot |
 | 14 | imu_gyro_fs | 2 (±500 dps) | 0–4 | 0 = 2000 dps … 4 = 125 dps, next boot |
-| 15 | spare15 | 0 | | reserved |
+| 15 | wheel_invert | 0 | 0–15 | bit mask: invert wheel n direction |
 
 ---
 
@@ -318,7 +321,7 @@ the defaults and raises `PARAM_INVALID` until the next successful save. IDs are 
 | LED | Pin | Ref | Meaning |
 | --- | --- | --- | --- |
 | LED_1 | PC3 | D6 | Heartbeat, 1 Hz |
-| LED_2 | PC2 | D5 | Flashes on console RX (becomes ARMED at L5) |
+| LED_2 | PC2 | D5 | ARMED |
 | LED_3 | PC1 | D4 | Fault blink codes (below); fast blink = CPU fault or RTOS assert |
 | LED_4 | PC0 | D3 | Toggles every 10 valid SPI frames |
 
@@ -373,7 +376,7 @@ cmake --build build-host
 ctest --test-dir build-host --output-on-failure
 ```
 
-Four tests, all must pass:
+Five tests, all must pass:
 
 | Test | Covers |
 | --- | --- |
@@ -381,6 +384,7 @@ Four tests, all must pass:
 | `unidrive` | UNIDRIVE CAN frame packing and parsing |
 | `spi_proto` | SPI frame build/parse, rebuilds the spec's DRIVE_TWIST and TELEMETRY examples byte for byte |
 | `params` | Parameter table, range checks, flash image build/parse |
+| `ctl` | Control core: arming rules, kinematics and saturation, ramps, fault latching and reactions, tilt |
 
 ---
 
@@ -395,7 +399,10 @@ python3 elena_link.py status                # one decoded TELEMETRY
 python3 elena_link.py poll -n 5000 -r 500   # POLL at 500 Hz, error statistics
 python3 elena_link.py watch                 # live telemetry, 5 Hz
 python3 elena_link.py list | get 1 | set 1 450 | save
-python3 elena_link.py estop | clear | arm | drive 200 0
+python3 elena_link.py estop | clear [mask] | arm | disarm
+python3 elena_link.py drive 200 0 -t 2 --arm  # 200 mm/s for 2 s
+python3 elena_link.py wheels 30 30 30 30 -t 2 --arm
+python3 elena_link.py teleop                # w/a/s/d keyboard drive at 20 Hz
 python3 elena_link.py badcrc | badlen | short | reboot
 ```
 
@@ -445,6 +452,7 @@ README covers wiring, CubeMX setup and commands.
     │   ├── drivers/bus/              L2: UART DMA, SPI3, FDCAN, CRC, HAL callbacks
     │   ├── drivers/dev/              L3: ICM-42688-P, UNIDRIVE
     │   ├── comms/                    L4: SPI protocol and link, parameters
+    │   ├── control/                  L5: control core (pure C)
     │   ├── app/                      Tasks, shell, self-test, status LED, link glue
     │   └── os/                       FreeRTOSConfig.h, hooks
     ├── Middlewares/Third_Party/FreeRTOS/   FreeRTOS V11.1.0 kernel (vendored)
@@ -452,7 +460,9 @@ README covers wiring, CubeMX setup and commands.
     ├── tools/
     │   ├── pi_link/elena_link.py     Pi-side SPI link test tool
     │   └── can_tester_f103/          F103 CAN tester and UNIDRIVE emulator
-    └── docs/BENCH_TESTS.md           Bench test plan and results
+    └── docs/
+        ├── BENCH_TESTS.md            Bench test plan and results
+        └── control_math.html         Kinematics, ramps, faults and motor plant notes
 ```
 
 ---
@@ -464,4 +474,5 @@ README covers wiring, CubeMX setup and commands.
 - **J3 (SWD) has SWDIO, SWCLK and GND only**: no NRST and no 3.3 V reference pin.
 - **No IMU interrupt line** on J4, so the IMU is polled at 1 kHz.
 - **Watchdogs:** `CFG_IWDG_ENABLE` and `CFG_HOST_WDT_ENABLE` must both be 1 on the robot.
-- **L5 (control) is not implemented yet**: the robot cannot be armed and motion commands over SPI are refused.
+- **SPI turnaround** measured up to 454 µs at L4 (target 200 µs); L5 adds a breakdown in `link` to find the slow step.
+- The H562 does kinematics and supervision; the wheel speed loop runs on the UNIDRIVE boards.

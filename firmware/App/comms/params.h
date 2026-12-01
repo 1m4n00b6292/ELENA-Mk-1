@@ -30,7 +30,7 @@ typedef enum {
     P_TILT_TIME_MS,
     P_IMU_ACCEL_FS,         /* 0 16 g, 1 8 g, 2 4 g, 3 2 g (applied at the next boot) */
     P_IMU_GYRO_FS,          /* 0 2000, 1 1000, 2 500, 3 250, 4 125 dps (next boot) */
-    P_SPARE_15,             /* placeholder so the table can grow without a format change */
+    P_WHEEL_INVERT,         /* L5: bit n-1 set = wheel n turns the other way (mirrored motor). Was spare15 */
     P_COUNT
 } param_id_t;
 

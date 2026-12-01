@@ -22,7 +22,10 @@ Examples:
   python3 elena_link.py poll -n 5000 -r 500   # POLL at 500 Hz, error statistics
   python3 elena_link.py watch                 # live telemetry, 5 Hz
   python3 elena_link.py list | get 1 | set 1 450 | save
-  python3 elena_link.py estop | clear | arm | drive 200 0
+  python3 elena_link.py estop | clear [hexmask] | arm | disarm
+  python3 elena_link.py drive 300 0 -t 3 --arm  # arm, drive 300 mm/s for 3 s at 20 Hz, disarm
+  python3 elena_link.py wheels 60 60 60 60 -t 2 --arm   # wheel speeds in rpm, bypasses kinematics
+  python3 elena_link.py teleop                # keyboard: w/s speed, a/d turn, space stop, q quit
   python3 elena_link.py badcrc | badlen | short | reboot
 Options: --hz SPI clock (default 4 MHz), --no-drdy (fixed 1 ms wait instead of the DRDY pin),
          --drdy-gpio N, --chip /dev/gpiochipX
@@ -46,7 +49,7 @@ FAULTS = {3: "IMU_FAIL", 4: "DRV1_OFFLINE", 5: "DRV2_OFFLINE", 6: "DRV3_OFFLINE"
           13: "CAN_ERR_PASSIVE", 18: "WDT_RESET", 19: "PARAM_INVALID"}
 PARAM_NAMES = ["table_version", "track_width", "wheel_diam", "enc_cpr", "max_wheel_rpm", "accel_max",
                "cmd_stale", "host_timeout", "drv_offline", "vbus_low", "vbus_high", "tilt_max",
-               "tilt_time", "imu_accel_fs", "imu_gyro_fs", "spare15"]
+               "tilt_time", "imu_accel_fs", "imu_gyro_fs", "wheel_invert"]
 
 
 def crc16(data: bytes) -> int:
@@ -227,6 +230,48 @@ def selftest():
     return 0 if ok else 1
 
 
+def teleop(L, a):
+    """Keyboard driving: w/s change speed by 100 mm/s, a/d turn rate by 300 mrad/s, space stops, q quits.
+    Arms on start and disarms on exit. Sends DRIVE_TWIST at 20 Hz."""
+    import curses
+
+    def loop(scr):
+        scr.nodelay(True)
+        vx = wz = 0
+        res = L.command("ARM", struct.pack("<HB", KEY_ARM, 1))[0]
+        if res != "OK":
+            return f"ARM refused ({res}); run 'status' and 'clear' first"
+        nxt = time.monotonic()
+        try:
+            while True:
+                k = scr.getch()
+                if k in (ord("q"), 27):
+                    break
+                if k == ord("w"): vx = min(vx + 100, 1500)
+                if k == ord("s"): vx = max(vx - 100, -1500)
+                if k == ord("a"): wz = min(wz + 300, 3000)
+                if k == ord("d"): wz = max(wz - 300, -3000)
+                if k == ord(" "): vx = wz = 0
+                seq, _ = L.xfer("DRIVE_TWIST", struct.pack("<hhhH", vx, 0, wz, 0))
+                _, r = L.xfer("POLL")
+                scr.erase()
+                scr.addstr(0, 0, "ELENA teleop   w/s speed  a/d turn  space stop  q quit")
+                scr.addstr(2, 0, f"command: vx {vx:5d} mm/s   wz {wz:5d} mrad/s")
+                if r and r["type"] == T["TELEMETRY"]:
+                    scr.addstr(3, 0, f"state {STATE[r['state']]}  ack {ACK[r['ack']] if r['ack'] < len(ACK) else r['ack']}")
+                    scr.addstr(4, 0, f"wheel rpm {r['wheel_spd']}")
+                    scr.addstr(5, 0, f"faults {fault_str(r['faults'])}")
+                scr.refresh()
+                nxt += 0.05
+                time.sleep(max(0.0, nxt - time.monotonic()))
+        finally:
+            L.command("ARM", struct.pack("<HB", KEY_ARM, 0))
+        return "disarmed"
+
+    print(curses.wrapper(loop))
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd")
@@ -237,6 +282,8 @@ def main():
     ap.add_argument("--chip", default=None)
     ap.add_argument("-n", type=int, default=1000, help="poll: number of frames")
     ap.add_argument("-r", "--rate", type=float, default=200.0, help="poll: frames per second (0 = flat out)")
+    ap.add_argument("-t", type=float, default=2.0, help="drive / wheels: seconds")
+    ap.add_argument("--arm", action="store_true", help="drive / wheels: ARM first and DISARM after")
     a = ap.parse_args()
 
     if a.cmd == "selftest":
@@ -327,14 +374,46 @@ def main():
     elif c == "estop":
         print("ESTOP:", L.command("ESTOP")[0])
     elif c == "clear":
-        mask = int(a.args[0], 0) if a.args else 0xFFFFFFFF
+        mask = int(a.args[0], 16) if a.args else 0xFFFFFFFF
         print("CLEAR_FAULTS:", L.command("CLEAR_FAULTS", struct.pack("<I", mask))[0])
     elif c == "arm":
-        print("ARM:", L.command("ARM", struct.pack("<HB", KEY_ARM, 1))[0], "(L4: REFUSED is correct)")
-    elif c == "drive":
-        vx, wz = int(a.args[0]), int(a.args[1]) if len(a.args) > 1 else 0
-        print("DRIVE_TWIST:", L.command("DRIVE_TWIST", struct.pack("<hhhH", vx, 0, wz, 0))[0],
-              "(L4: REFUSED is correct)")
+        print("ARM:", L.command("ARM", struct.pack("<HB", KEY_ARM, 1))[0])
+    elif c == "disarm":
+        print("DISARM:", L.command("ARM", struct.pack("<HB", KEY_ARM, 0))[0])
+    elif c in ("drive", "wheels"):
+        if c == "drive":
+            vx, wz = int(a.args[0]), (int(a.args[1]) if len(a.args) > 1 else 0)
+            name, payload = "DRIVE_TWIST", struct.pack("<hhhH", vx, 0, wz, 0)
+        else:
+            w = [int(round(float(v) * 10)) for v in (a.args + ["0"] * 4)[:4]]
+            name, payload = "WHEEL_SPEED", struct.pack("<4h", *w)
+        if a.arm:
+            res = L.command("ARM", struct.pack("<HB", KEY_ARM, 1))[0]
+            print("ARM:", res)
+            if res != "OK":
+                return 1
+        refused = 0
+        t_end = time.monotonic() + a.t
+        nxt = time.monotonic()
+        last_print = 0.0
+        try:
+            while time.monotonic() < t_end:
+                seq, _ = L.xfer(name, payload)
+                _, r = L.xfer("POLL")
+                if r and r["type"] == T["TELEMETRY"] and r["ack_seq"] == seq and r["ack"] != 0:
+                    refused += 1
+                if r and r["type"] == T["TELEMETRY"] and time.monotonic() - last_print > 0.5:
+                    last_print = time.monotonic()
+                    print(f"  {STATE[r['state']]:<8} rpm {r['wheel_spd']} faults {fault_str(r['faults'])}")
+                nxt += 0.05                              # 20 Hz, well inside the 200 ms CMD_STALE
+                time.sleep(max(0.0, nxt - time.monotonic()))
+        except KeyboardInterrupt:
+            pass
+        print(f"{name} sent for {a.t:g} s, refused {refused}")
+        if a.arm:
+            print("DISARM:", L.command("ARM", struct.pack("<HB", KEY_ARM, 0))[0])
+    elif c == "teleop":
+        return teleop(L, a)
     elif c == "badcrc":
         f = bytearray(build(T["POLL"], 0x55))
         f[63] ^= 0xFF
