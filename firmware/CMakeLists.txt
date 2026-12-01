@@ -79,6 +79,8 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     App/app/selftest.c
     App/app/status_led.c
     App/app/link_app.c
+    App/app/control_task.c
+    App/control/ctl_core.c
     App/app/link_console.c
     App/comms/spi_proto.c
     App/comms/spi_link.c
@@ -107,6 +109,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     App/os
     App/app
     App/comms
+    App/control
     ${FREERTOS_DIR}/include
     ${FREERTOS_PORT_DIR}
 )
@@ -124,4 +127,5 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
     stm32cubemx
 
     # Add user defined libraries
+    m
 )

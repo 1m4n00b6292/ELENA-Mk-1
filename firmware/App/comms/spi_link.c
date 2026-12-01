@@ -194,7 +194,9 @@ static void link_task(void *arg)
         /* NSS rising and the SPI end-of-transfer interrupt come from different IRQs at the same
          * priority: give the completion callback up to 200 us to land before calling it short. */
         const uint32_t t0 = time_us();
+        const uint32_t t_wake = t0 - t_nss_rise;
         while (!xfer_done && !xfer_err && (time_us() - t0) < 200u) { }
+        const uint32_t t1 = time_us();
 
         if (xfer_done && !xfer_err) {
             memcpy(last_rx, rx_buf, SP_FRAME_LEN);
@@ -233,8 +235,14 @@ static void link_task(void *arg)
         }
 
         build_response();
+        const uint32_t t2 = time_us();
         arm_dma();
-        const uint32_t dt = time_us() - t_nss_rise;
+        const uint32_t t3 = time_us();
+        if (t_wake > st.t_wake_max)       { st.t_wake_max = t_wake; }
+        if (t1 - t0 > st.t_wait_max)      { st.t_wait_max = t1 - t0; }
+        if (t2 - t1 > st.t_build_max)     { st.t_build_max = t2 - t1; }
+        if (t3 - t2 > st.t_arm_max)       { st.t_arm_max = t3 - t2; }
+        const uint32_t dt = t3 - t_nss_rise;
         st.turnaround_last_us = dt;
         if (dt > st.turnaround_max_us) { st.turnaround_max_us = dt; }
 

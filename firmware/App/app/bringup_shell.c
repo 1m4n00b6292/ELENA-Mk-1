@@ -25,6 +25,7 @@
 #include "can_rx_task.h"
 #include "status_led.h"
 #include "link_console.h"
+#include "control_task.h"
 
 #define LINE_MAX  96u
 #define ARGS_MAX  10u
@@ -538,6 +539,19 @@ static void execute(char *line)
     if (argc == 0) { return; }
 
     if (link_console_execute(argc, argv)) { return; }
+
+    /* L3 bring-up commands talk to the drivers (or the CAN controller) directly. The L5 control task must
+     * not send at the same time, so they only run while not ARMED, with the control task's CAN output off. */
+    static const char *const raw[] = { "drvspeed", "drvduty", "drvctl", "drvenc", "drvparam", "cantx",
+                                       "canburst", "canping", "canmode", "selftest" };
+    bool bypassed = false;
+    for (unsigned k = 0; k < sizeof(raw) / sizeof(raw[0]); k++) {
+        if (strcmp(argv[0], raw[k]) == 0) {
+            if (!control_bypass(true)) { uart_puts("refused while ARMED (or still stopping): disarm first\n"); return; }
+            bypassed = true;
+            break;
+        }
+    }
     if      (strcmp(argv[0], "help") == 0)       { cmd_help(); }
     else if (strcmp(argv[0], "stat") == 0)       { cmd_stat(); }
     else if (strcmp(argv[0], "top") == 0)        { cmd_top(); }
@@ -565,6 +579,7 @@ static void execute(char *line)
     else if (strcmp(argv[0], "wdtstall") == 0)   { cmd_wdtstall(); }
     else if (strcmp(argv[0], "reboot") == 0)     { uart_flush(pdMS_TO_TICKS(50)); NVIC_SystemReset(); }
     else                                         { uart_printf("unknown command '%s', try help\n", argv[0]); }
+    if (bypassed) { control_bypass(false); }
 }
 
 void bringup_shell_run(void)

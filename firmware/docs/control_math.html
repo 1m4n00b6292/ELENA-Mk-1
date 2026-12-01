@@ -1,0 +1,322 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ELENA Control Math</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Spectral:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical write-up to read and keep beside the firmware
+   IDEA a journal article / application note: one reading column, wide figures, equations set properly
+   PICTURE top view of the skid-steer robot, live: wheel speed arrows, turn centre and rpm from the sliders
+   COLOUR white / ink #14110f, ultramarine #1d2bd8 leads, coral #e2553a for limits and faults, cool grey
+   TYPE Spectral 500 headings + Inter text
+   LAYOUT laptop: title and summary left, live robot figure right; then sections in one column with figures beside; phone: stacked */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d0e18);--ink:light-dark(#14110f,#ecebf2);--mute:light-dark(#5d5f6b,#a3a5b5);--rule:light-dark(#e3e4ea,#262838);--blue:light-dark(#1d2bd8,#8d96ff);--coral:light-dark(#d2452b,#ff8a70);--tint:light-dark(#f3f4fb,#151729);--wheel:light-dark(#2a2b33,#c9cad6)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif;overflow-x:clip;margin:0}
+.band{padding-block:clamp(24px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1180px;margin:0 auto}
+h1,h2,h3{font-family:Spectral,Georgia,serif;font-weight:600;line-height:1.1;letter-spacing:-.015em;margin:0}
+h1{font-size:clamp(32px,4.4vw,48px)}
+h2{font-size:clamp(24px,2.6vw,30px);margin-top:8px}
+h3{font-size:19px;margin-top:22px}
+p{margin:.7em 0;max-width:68ch}
+.lede{font-size:18px;color:var(--ink)}
+.meta{color:var(--mute);font-size:14px}
+.top{display:grid;gap:clamp(20px,3vw,48px);grid-template-columns:minmax(0,1fr)}
+.top{grid-template-areas:"head" "fig" "rest"}
+.head{grid-area:head}.rest{grid-area:rest}.top>.panel{grid-area:fig}
+@media(min-width:900px){.top{grid-template-columns:minmax(0,5fr) minmax(0,6fr);grid-template-areas:"head fig" "rest fig";align-items:start}}
+.panel{background:var(--tint);border:1px solid var(--rule);border-radius:10px;padding:14px}
+.fig{position:relative;min-height:360px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px Inter,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--tint);stroke-width:4px}
+.ctrls{display:grid;grid-template-columns:repeat(auto-fit,minmax(14em,1fr));gap:10px 18px;margin-top:10px}
+.ctrls label{font-size:14px;color:var(--mute);display:flex;justify-content:space-between;gap:8px}
+.ctrls output{color:var(--ink);font-variant-numeric:tabular-nums;white-space:nowrap}
+input[type=range]{width:100%;accent-color:var(--blue);height:28px}
+.readout{display:grid;grid-template-columns:repeat(auto-fit,minmax(8em,1fr));gap:8px;margin-top:10px}
+.readout div{border-top:2px solid var(--blue);padding-top:4px}
+.readout b{display:block;font:600 22px Inter,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.readout span{font-size:13px;color:var(--mute)}
+.readout .sat{border-color:var(--coral)}
+.sec{display:grid;gap:clamp(16px,3vw,40px);grid-template-columns:minmax(0,1fr);border-top:1px solid var(--rule);padding-top:28px;margin-top:28px}
+@media(min-width:900px){.sec{grid-template-columns:minmax(0,7fr) minmax(0,5fr)}}
+.eq{overflow-x:auto;padding:6px 0;font-size:19px}
+.eq math{font-size:1.1em}
+.note{border-left:3px solid var(--coral);padding:2px 0 2px 12px;color:var(--ink);font-size:15px;margin:14px 0}
+.ok{border-left-color:var(--blue)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600}
+td.n{white-space:nowrap;font-variant-numeric:tabular-nums}
+code{font:14px ui-monospace,Menlo,Consolas,monospace;background:var(--tint);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+.chain{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr));gap:8px;margin-top:12px}
+.chain div{background:var(--tint);border:1px solid var(--rule);border-radius:8px;padding:10px 12px;font-size:14px}
+.chain b{display:block;font-size:15px}
+.chain .here{border:2px solid var(--blue)}
+.small{font-size:14px;color:var(--mute)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}}
+</style>
+
+<div class="band"><div class="wrap">
+  <div class="top">
+    <div class="head">
+      <p class="meta">ELENA Mk1 firmware 0.5.0 · L5 control layer</p>
+      <h1>How the H562 turns a twist into four wheel speeds</h1>
+      <p class="lede">The L5 layer is kinematic and supervisory: it converts the Pi's body velocity into wheel speed setpoints, limits how fast they change, and decides when the wheels may move at all. The dynamic speed loop is closed inside each UNIDRIVE, so this page also gives the motor plant model and PI design those drivers need.</p>
+    </div>
+    <div class="rest">
+      <div class="chain">
+        <div><b>Pi 5</b>Path planning, odometry. Sends <code>DRIVE_TWIST</code> v<sub>x</sub>, ω at ≥ 20 Hz</div>
+        <div class="here"><b>H562, L5 (this page)</b>Ramps, skid-steer kinematics, saturation, tilt, faults, state machine. 100 Hz</div>
+        <div><b>UNIDRIVE G431</b>PI wheel speed loop on the encoder, current limit</div>
+        <div><b>DRV8701 + motor</b>The plant: voltage in, wheel speed out</div>
+      </div>
+      <p class="small">Defaults used in every number below: wheel diameter D = 150 mm, effective track width W = 400 mm, max wheel speed 300 rpm, acceleration 1000 mm/s². All are parameters (<code>param list</code>).</p>
+    </div>
+    <div class="panel">
+      <div class="fig" id="robot" role="img" aria-label="Top view of the robot with wheel speed arrows and turn centre"></div>
+      <div class="ctrls">
+        <label for="vx"><span>Forward speed v<sub>x</sub></span> <output id="vxo"></output></label>
+        <label for="wz"><span>Turn rate ω</span> <output id="wzo"></output></label>
+        <input id="vx" type="range" min="-1500" max="1500" step="10" value="500">
+        <input id="wz" type="range" min="-3000" max="3000" step="10" value="-200">
+      </div>
+      <div class="readout" id="ro"></div>
+    </div>
+  </div>
+
+  <section class="sec"><div>
+    <h2>1. Wheel speed and ground speed</h2>
+    <p>A wheel of diameter D turning at n rpm moves its contact point at</p>
+    <div class="eq" data-tex="v = \frac{\pi D}{60}\, n \qquad\Longleftrightarrow\qquad n = \frac{60}{\pi D}\, v"></div>
+    <p>With D = 150 mm, 1 rpm is 7.854 mm/s, so 500 mm/s is 63.66 rpm. On CAN the setpoint travels in 0.1 rpm, which is why <code>drive 500 0</code> shows setpoint 637.</p>
+    <p>Encoder counts become distance the same way. With C counts per wheel revolution (<code>enc_cpr</code>, after the gearbox):</p>
+    <div class="eq" data-tex="\Delta s = \frac{\pi D}{C}\,\Delta N"></div>
+  </div><div>
+    <div class="note ok">Units on the link: v<sub>x</sub> in mm/s, ω in mrad/s (positive is counter-clockwise, seen from above), wheel speed in 0.1 rpm, encoder position as an unwrapped 32-bit count.</div>
+  </div></section>
+
+  <section class="sec"><div>
+    <h2>2. Skid-steer kinematics</h2>
+    <p>Both wheels on a side get the same speed. Treating each side as one track at distance W/2 from the centre line, a body moving at v<sub>x</sub> while turning at ω needs</p>
+    <div class="eq" data-tex="v_L = v_x - \omega\,\frac{W}{2}, \qquad v_R = v_x + \omega\,\frac{W}{2}"></div>
+    <p>and the inverse, used for odometry on the Pi from the measured wheel speeds:</p>
+    <div class="eq" data-tex="v_x = \frac{v_R + v_L}{2}, \qquad \omega = \frac{v_R - v_L}{W}"></div>
+    <p>The robot turns about a point on the axle line at radius R = v<sub>x</sub>/ω from its centre; the dashed circle in the figure is that point. The spec example, 500 mm/s with −0.2 rad/s, gives left 68.75 rpm and right 58.57 rpm.</p>
+    <h3>Why W is the effective track width</h3>
+    <p>A skid-steer robot can only turn by dragging its wheels sideways, so the real turn rate is lower than the geometry predicts. The standard fix is to replace the measured track width by an effective one, W<sub>eff</sub> = χ·W with χ typically 1.2 to 2 depending on the tyres and floor. Calibrate it: spin in place for 10 turns, measure the true angle with the IMU gyro (or a mark on the floor), and set</p>
+    <div class="eq" data-tex="W_\text{eff} = W_\text{param}\cdot\frac{\theta_\text{commanded}}{\theta_\text{measured}}"></div>
+    <p>then save it as <code>track_width</code>. The same value must be used by the Pi's odometry.</p>
+  </div><div>
+    <div class="note">The firmware drives wheels 1 and 3 (left) and 2 and 4 (right) with identical setpoints. A wheel mounted mirrored is fixed with the <code>wheel_invert</code> bit mask, not by changing the maths.</div>
+  </div></section>
+
+  <section class="sec"><div>
+    <h2>3. Saturation that keeps the turn radius</h2>
+    <p>If either side would exceed the limit n<sub>max</sub>, both sides are scaled by the same factor:</p>
+    <div class="eq" data-tex="k = \min\!\left(1,\; \frac{n_\text{max}}{\max(|n_L|,|n_R|)}\right), \qquad n_L \leftarrow k\,n_L,\quad n_R \leftarrow k\,n_R"></div>
+    <p>Clipping each side on its own would change the ratio n<sub>L</sub>/n<sub>R</sub> and so the curvature κ = ω/v<sub>x</sub>: the robot would drive a wider arc than asked and drift off its path. Scaling keeps the path and only slows the robot down. Push the sliders to the end to see it: the readout turns coral when k &lt; 1.</p>
+  </div><div>
+    <div class="note ok">Implemented in <code>ctl_twist_to_rpm()</code>, tested in <code>tests/host/test_ctl.c</code> (the L/R ratio stays within 10⁻⁴).</div>
+  </div></section>
+
+  <section class="sec"><div>
+    <h2>4. Acceleration ramps</h2>
+    <p>The H562 never jumps a setpoint. Every 10 ms (T = 0.01 s) each commanded quantity moves toward its target by at most one step, a slew-rate limiter:</p>
+    <div class="eq" data-tex="x_{k+1} = x_k + \operatorname{clamp}\!\left(x^\ast - x_k,\; -a\,T,\; a\,T\right)"></div>
+    <p>The ramp runs on the twist, before the kinematics, so the robot keeps the commanded curvature while it speeds up. v<sub>x</sub> uses the linear limit a (<code>accel_max</code>, or the value in the DRIVE_TWIST frame). ω uses</p>
+    <div class="eq" data-tex="\alpha = \frac{2a}{W}"></div>
+    <p>which makes the turning part alone accelerate each side's surface at a. With the defaults, 0 to 500 mm/s takes 0.5 s and 0 to 1 rad/s takes 0.2 s. WHEEL_SPEED commands ramp each wheel separately at the same a converted to rpm/s (127 rpm/s). The SPEED_CMD frame also carries 2.5 × that value as ACCEL_MAX, so the driver's own ramp is a backstop that never shapes normal motion.</p>
+  </div><div>
+    <div class="fig" id="rampfig" style="min-height:260px" role="img" aria-label="Ramp of vx from 0 to 500 mm per second and back to 0 after a stale command"></div>
+    <p class="small">v<sub>x</sub> after <code>drive 500 0</code> held for 1 s and then not repeated: the ramp up, then CMD_STALE 200 ms after the last command and the ramp down at the same slope.</p>
+  </div></section>
+
+  <section class="sec"><div>
+    <h2>5. Tilt from the accelerometer</h2>
+    <p>At rest the accelerometer measures gravity only, so the angle between the body Z axis and vertical is</p>
+    <div class="eq" data-tex="\theta = \operatorname{atan2}\!\left(\sqrt{a_x^2 + a_y^2},\; a_z\right)"></div>
+    <p>It is filtered with a first-order low-pass (τ = 100 ms) and must stay above <code>tilt_max</code> (30°) for <code>tilt_time</code> (200 ms) before TILT is raised:</p>
+    <div class="eq" data-tex="\hat\theta_{k+1} = \hat\theta_k + \frac{T}{\tau + T}\left(\theta_k - \hat\theta_k\right)"></div>
+    <p>The limit of this estimate is that it cannot tell tilt from acceleration: braking at 1 m/s² reads as about 5.8° of tilt (atan(1/9.81)). The filter and the 200 ms hold stop short manoeuvres from tripping it. If a later layer needs an accurate attitude while driving, the next step is a complementary filter that integrates the gyro and leans on the accelerometer slowly:</p>
+    <div class="eq" data-tex="\hat\theta_{k+1} = \beta\left(\hat\theta_k + \dot\theta_\text{gyro}\,T\right) + (1-\beta)\,\theta_{\text{acc},k}, \qquad \beta \approx 0.98"></div>
+  </div><div>
+    <div class="note">Assumes the IMU is mounted flat with +Z up. Mounted another way, the angle is measured from that axis instead.</div>
+  </div></section>
+
+  <section class="sec"><div>
+    <h2>6. States and faults</h2>
+    <p>The motors may only move in ARMED. Anything that loses contact or reports a fault takes them to a safe stop, and only a new ARM moves them again.</p>
+    <div class="fig" id="statefig" style="min-height:300px" role="img" aria-label="State machine: DISARMED, ARMED, FAULT and ESTOP with their transitions"></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Fault</th><th>Trigger</th><th>Reaction</th></tr></thead>
+      <tbody>
+        <tr><td>CMD_STALE</td><td>No drive command for 200 ms</td><td>Ramp to zero, stay ARMED, clears on the next command</td></tr>
+        <tr><td>HOST_TIMEOUT</td><td>No valid SPI frame for 500 ms (when enabled)</td><td>Ramp to zero, then DISARMED</td></tr>
+        <tr><td>DRVn_OFFLINE</td><td>No FEEDBACK for 30 ms</td><td>All wheels brake, FAULT</td></tr>
+        <tr><td>DRVn_FAULT</td><td>Driver reports a fault or e-stop</td><td>All wheels brake, FAULT</td></tr>
+        <tr><td>VBUS_LOW</td><td>Under 20 V for 100 ms</td><td>Ramp to zero, FAULT, brake hold</td></tr>
+        <tr><td>VBUS_HIGH, TILT, CAN_BUS_OFF</td><td>Over 30 V; over 30° for 200 ms; bus-off</td><td>Brake, FAULT</td></tr>
+        <tr><td>ESTOP</td><td>SPI or console e-stop</td><td>CAN e-stop at once, ESTOP</td></tr>
+        <tr><td>IMU_FAIL, SPI_CRC_BURST, CAN_ERR_PASSIVE</td><td>No IMU data; over 10 bad frames in 1 s; error passive</td><td>Warning only</td></tr>
+      </tbody>
+    </table></div>
+  </div><div>
+    <div class="note ok">Latched faults stay set until CLEAR_FAULTS, and are only cleared if their cause is gone. Clearing a driver fault or an e-stop also sends the CAN clear and ignores driver status for 300 ms, since drivers report status at 10 Hz.</div>
+    <div class="note">The IWDG is kicked only while this control task keeps stepping. If it ever stalls, the MCU resets and each driver stops on its own 100 ms command timeout.</div>
+  </div></section>
+
+  <section class="sec"><div>
+    <h2>7. The plant: one wheel and its motor</h2>
+    <p>This is the model for the speed loop inside each UNIDRIVE, which the H562 relies on but does not run. For a brushed DC motor with armature resistance R, inductance L, torque constant K<sub>t</sub>, back-EMF constant K<sub>e</sub>, and wheel plus rotor inertia J with viscous friction b:</p>
+    <div class="eq" data-tex="L\,\frac{di}{dt} = V - R\,i - K_e\,\omega, \qquad J\,\frac{d\omega}{dt} = K_t\,i - b\,\omega - \tau_\text{load}"></div>
+    <p>Taking Laplace transforms, the speed response to voltage is second order:</p>
+    <div class="eq" data-tex="G(s) = \frac{\Omega(s)}{V(s)} = \frac{K_t}{(Js + b)(Ls + R) + K_t K_e}"></div>
+    <p>The electrical time constant L/R is usually a fraction of a millisecond, far faster than the mechanics, so the model reduces to first order:</p>
+    <div class="eq" data-tex="G(s) \approx \frac{K}{\tau_m s + 1}, \qquad K = \frac{K_t}{Rb + K_t K_e}, \qquad \tau_m = \frac{RJ}{Rb + K_t K_e}"></div>
+    <h3>Measuring K and τ<sub>m</sub> on the bench</h3>
+    <p>Put a wheel in open-loop duty with the drivers and log its speed with <code>stream</code>: the final speed divided by the duty step gives K, and the time to reach 63 % of it gives τ<sub>m</sub>. Repeat on the floor with the robot's weight, since J and the load torque change a lot.</p>
+    <h3>PI speed controller</h3>
+    <div class="eq" data-tex="C(s) = K_p + \frac{K_i}{s}"></div>
+    <p>Choosing the PI zero to cancel the motor pole, K<sub>i</sub>/K<sub>p</sub> = 1/τ<sub>m</sub>, leaves an open loop K K<sub>i</sub>/s and a first-order closed loop with bandwidth ω<sub>c</sub>:</p>
+    <div class="eq" data-tex="K_p = \frac{\omega_c\,\tau_m}{K}, \qquad K_i = \frac{\omega_c}{K}, \qquad T_\text{cl}(s) = \frac{\omega_c}{s + \omega_c}"></div>
+    <p>Pick ω<sub>c</sub> at least 5 to 10 times faster than the H562's ramp needs and well below the driver's sample rate; for a 1 kHz loop, ω<sub>c</sub> ≈ 30 to 60 rad/s (5 to 10 Hz) is a sensible start. With duty limits the integrator needs anti-windup (stop integrating while the output saturates). Discretised with sample time T<sub>s</sub>:</p>
+    <div class="eq" data-tex="u_k = K_p\,e_k + I_k, \qquad I_{k+1} = I_k + K_i T_s\, e_k \;\;\text{(only while } |u_k| < u_\text{max}\text{)}"></div>
+  </div><div>
+    <div class="note">Section 7 is reference material for the UNIDRIVE firmware and for tuning. The values of R, L, K<sub>t</sub>, J and b for your motors are not known yet; measure them as above rather than trusting a datasheet, because the gearbox and tyres dominate J and b.</div>
+    <div class="note ok">Why the H562 does not close a speed loop itself: the drivers sample the encoder much faster than CAN can carry it (100 Hz), and a loop across CAN would add 10 to 20 ms of delay. Kinematics and supervision at 100 Hz is the right split.</div>
+  </div></section>
+
+  <section class="sec"><div>
+    <h2>8. Odometry on the Pi</h2>
+    <p>From the unwrapped encoder counts in each TELEMETRY frame, per interval:</p>
+    <div class="eq" data-tex="\Delta s_L = \frac{\pi D}{C}\cdot\frac{\Delta N_1 + \Delta N_3}{2}, \qquad \Delta s_R = \frac{\pi D}{C}\cdot\frac{\Delta N_2 + \Delta N_4}{2}"></div>
+    <div class="eq" data-tex="\Delta s = \frac{\Delta s_R + \Delta s_L}{2}, \quad \Delta\theta = \frac{\Delta s_R - \Delta s_L}{W_\text{eff}}, \quad x \mathrel{+}= \Delta s\cos\!\left(\theta + \tfrac{\Delta\theta}{2}\right), \quad y \mathrel{+}= \Delta s\sin\!\left(\theta + \tfrac{\Delta\theta}{2}\right)"></div>
+    <p>Skid-steer odometry drifts in heading because of the sideways slip; on the Pi, replacing Δθ by the IMU gyro's integrated yaw (GYR_Z in the same frame) makes it much better.</p>
+  </div><div>
+    <p class="small">Source: firmware <code>App/control/ctl_core.c</code>, frame spec "Fault handling and timeouts", bench tests L5-1 to L5-12. Equations are standard (differential-drive kinematics, DC motor model, PI pole-zero cancellation); numbers use this robot's default parameters.</p>
+  </div></section>
+</div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script>
+{
+  const D = 150, W = 400, NMAX = 300, A = 1000;
+  const kpm = 60 / (Math.PI * D);
+  const $ = id => document.getElementById(id);
+
+  document.querySelectorAll('.eq').forEach(el => {
+    const tex = el.dataset.tex;
+    try { katex.render(tex, el, { output: 'mathml', displayMode: true, throwOnError: false }); }
+    catch (e) { el.textContent = tex; }
+  });
+
+  function kin(vx, wz) {
+    let l = (vx - wz * W / 2) * kpm, r = (vx + wz * W / 2) * kpm;
+    const m = Math.max(Math.abs(l), Math.abs(r));
+    const k = m > NMAX ? NMAX / m : 1;
+    return { l: l * k, r: r * k, k };
+  }
+
+  const fig = $('robot');
+  function drawRobot() {
+    const vx = +$('vx').value, wzm = +$('wz').value, wz = wzm / 1000;
+    const { l, r, k } = kin(vx, wz);
+    $('vxo').textContent = vx + ' mm/s';
+    $('wzo').textContent = wzm + ' mrad/s';
+    const Wp = fig.clientWidth, Hp = fig.clientHeight;
+    const s = Math.min(Wp / 640, Hp / 640);
+    const cx = Wp / 2, cy = Hp / 2 + 10;
+    const bw = 330 * s, bl = 420 * s, ww = 60 * s, wl = 130 * s;
+    const wheels = [[-1, -1, l, 1], [1, -1, r, 2], [-1, 1, l, 3], [1, 1, r, 4]];
+    let g = '';
+    const R = Math.abs(wz) > 1e-4 ? vx * k / (wz * k) : Infinity;
+    if (isFinite(R) && Math.abs(R) < 3000) {
+      const icx = cx - R * (bw / W);
+      g += `<line x1="${cx}" y1="${cy}" x2="${icx}" y2="${cy}" stroke="var(--mute)" stroke-dasharray="4 5"/>`;
+      g += `<circle cx="${icx}" cy="${cy}" r="5" fill="var(--coral)"/>`;
+      if (Math.abs(icx - cx) > 30 * s) g += `<text x="${(icx + cx) / 2}" y="${cy - 8}" text-anchor="middle">R = ${Math.round(Math.abs(R))} mm</text>`;
+    }
+    g += `<rect x="${cx - bw / 2}" y="${cy - bl / 2}" width="${bw}" height="${bl}" rx="${18 * s}" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
+    g += `<path d="M${cx} ${cy - bl / 2 + 30 * s} l${-16 * s} ${26 * s} h${32 * s} z" fill="var(--blue)"/>`;
+    wheels.forEach(([sx, sy, n, id]) => {
+      const x = cx + sx * (bw / 2 + ww / 2 + 4 * s), y = cy + sy * (bl / 2 - wl / 2 - 10 * s);
+      g += `<rect x="${x - ww / 2}" y="${y - wl / 2}" width="${ww}" height="${wl}" rx="${8 * s}" fill="var(--wheel)"/>`;
+      const len = (n / NMAX) * 230 * s;
+      if (Math.abs(len) > 3) {
+        const ax = x + sx * (ww / 2 + 14 * s);
+        g += `<line x1="${ax}" y1="${y}" x2="${ax}" y2="${y - len}" stroke="${k < 1 ? 'var(--coral)' : 'var(--blue)'}" stroke-width="${6 * s + 1}" stroke-linecap="round"/>`;
+        const tipY = y - len - Math.sign(len) * (12 * s + 4), baseY = y - len, hw = 9 * s + 3;
+        g += `<path d="M${ax} ${tipY} L${ax - hw} ${baseY} L${ax + hw} ${baseY} Z" fill="${k < 1 ? 'var(--coral)' : 'var(--blue)'}"/>`;
+      }
+      const tx = x + sx * (ww / 2 + 30 * s + 8);
+      g += `<text x="${tx}" y="${y + wl / 2 + 16}" text-anchor="${sx < 0 ? 'end' : 'start'}">${id}: ${n.toFixed(1)} rpm</text>`;
+    });
+    fig.innerHTML = `<svg viewBox="0 0 ${Wp} ${Hp}" aria-hidden="true">${g}</svg>`;
+    $('ro').innerHTML =
+      `<div><b>${l.toFixed(2)}</b><span>left rpm (1, 3)</span></div>` +
+      `<div><b>${r.toFixed(2)}</b><span>right rpm (2, 4)</span></div>` +
+      `<div class="${k < 1 ? 'sat' : ''}"><b>${k.toFixed(3)}</b><span>${k < 1 ? 'scaled to max_wheel_rpm' : 'scale k (no limit hit)'}</span></div>` +
+      `<div><b>${Math.round(l * 10)} / ${Math.round(r * 10)}</b><span>CAN setpoints, 0.1 rpm</span></div>`;
+  }
+  ['vx', 'wz'].forEach(id => $(id).addEventListener('input', drawRobot));
+  const ro1 = new ResizeObserver(drawRobot); ro1.observe(fig);
+
+  const rf = $('rampfig');
+  function drawRamp() {
+    const Wp = rf.clientWidth, Hp = rf.clientHeight, m = { l: 44, r: 12, t: 16, b: 34 };
+    const tEnd = 2.2, pts = [];
+    let v = 0;
+    for (let t = 0; t <= tEnd + 1e-9; t += 0.01) {
+      const target = t < 1.2 ? 500 : 0;
+      v += Math.max(-A * 0.01, Math.min(A * 0.01, target - v));
+      pts.push([t, v]);
+    }
+    const X = t => m.l + (t / tEnd) * (Wp - m.l - m.r), Y = val => Hp - m.b - (val / 550) * (Hp - m.t - m.b);
+    let g = '';
+    [0, 250, 500].forEach(val => { g += `<line x1="${m.l}" x2="${Wp - m.r}" y1="${Y(val)}" y2="${Y(val)}" stroke="var(--rule)"/><text x="${m.l - 6}" y="${Y(val) + 4}" text-anchor="end">${val}</text>`; });
+    [0, 0.5, 1, 1.5, 2].forEach(t => { g += `<text x="${X(t)}" y="${Hp - 12}" text-anchor="middle">${t} s</text>`; });
+    g += `<rect x="${X(1.0)}" y="${m.t}" width="${X(1.2) - X(1.0)}" height="${Hp - m.t - m.b}" fill="var(--coral)" opacity=".12"/>`;
+    g += `<text x="${X(1.2) + 6}" y="${Hp - m.b - 10}">CMD_STALE</text>`;
+    g += `<polyline fill="none" stroke="var(--blue)" stroke-width="3" points="${pts.map(p => X(p[0]) + ',' + Y(p[1])).join(' ')}"/>`;
+    g += `<text x="${X(0.5) + 6}" y="${Y(500) + 18}">500 mm/s after 0.5 s</text>`;
+    rf.innerHTML = `<svg viewBox="0 0 ${Wp} ${Hp}" aria-hidden="true">${g}</svg>`;
+  }
+  const ro2 = new ResizeObserver(drawRamp); ro2.observe(rf);
+
+  const sf = $('statefig');
+  function drawStates() {
+    const Wp = sf.clientWidth, Hp = sf.clientHeight;
+    const narrow = Wp < 520;
+    const bw = narrow ? 110 : 140, bh = 46;
+    const P = narrow
+      ? { DIS: [Wp * 0.27, 50], ARM: [Wp * 0.73, 50], FLT: [Wp * 0.27, Hp - 60], EST: [Wp * 0.73, Hp - 60] }
+      : { DIS: [Wp * 0.2, Hp * 0.28], ARM: [Wp * 0.8, Hp * 0.28], FLT: [Wp * 0.2, Hp * 0.78], EST: [Wp * 0.8, Hp * 0.78] };
+    const box = (k, label, col) => `<rect x="${P[k][0] - bw / 2}" y="${P[k][1] - bh / 2}" width="${bw}" height="${bh}" rx="8" fill="var(--bg)" stroke="${col}" stroke-width="2"/><text x="${P[k][0]}" y="${P[k][1] + 5}" text-anchor="middle" style="font-weight:600">${label}</text>`;
+    const arrow = (a, b, label, off, col) => {
+      const [x1, y1] = P[a], [x2, y2] = P[b];
+      const dx = x2 - x1, dy = y2 - y1, d = Math.hypot(dx, dy), ux = dx / d, uy = dy / d;
+      const nx = -uy * off, ny = ux * off;
+      const sx = x1 + ux * (Math.abs(ux) > Math.abs(uy) ? bw / 2 + 4 : bh / 2 + 4) + nx, sy = y1 + uy * (Math.abs(ux) > Math.abs(uy) ? bw / 2 + 4 : bh / 2 + 4) + ny;
+      const ex = x2 - ux * (Math.abs(ux) > Math.abs(uy) ? bw / 2 + 8 : bh / 2 + 8) + nx, ey = y2 - uy * (Math.abs(ux) > Math.abs(uy) ? bw / 2 + 8 : bh / 2 + 8) + ny;
+      const ang = Math.atan2(ey - sy, ex - sx) * 180 / Math.PI;
+      return `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${col}" stroke-width="2"/><path d="M0 0 L-10 -5 L-10 5 z" fill="${col}" transform="translate(${ex} ${ey}) rotate(${ang})"/>` +
+        `<text x="${(sx + ex) / 2 + nx * 1.6}" y="${(sy + ey) / 2 + ny * 1.6 + 4}" text-anchor="middle">${label}</text>`;
+    };
+    let g = '';
+    g += arrow('DIS', 'ARM', 'ARM', 14, 'var(--blue)');
+    g += arrow('ARM', 'DIS', narrow ? 'DISARM' : 'DISARM / host timeout', 14, 'var(--mute)');
+    g += arrow('ARM', 'FLT', 'fault', 0, 'var(--coral)');
+    g += arrow('FLT', 'DIS', 'CLEAR', 0, 'var(--mute)');
+    g += arrow('ARM', 'EST', 'ESTOP', 0, 'var(--coral)');
+    g += arrow('EST', 'FLT', '', 0, 'var(--rule)');
+    g += box('DIS', 'DISARMED', 'var(--ink)') + box('ARM', 'ARMED', 'var(--blue)') + box('FLT', 'FAULT', 'var(--coral)') + box('EST', 'ESTOP', 'var(--coral)');
+    g += `<text x="${P.EST[0]}" y="${P.EST[1] + bh / 2 + 20}" text-anchor="middle">CLEAR → DISARMED</text>`;
+    sf.innerHTML = `<svg viewBox="0 0 ${Wp} ${Hp}" aria-hidden="true">${g}</svg>`;
+  }
+  const ro3 = new ResizeObserver(drawStates); ro3.observe(sf);
+}
+</script>

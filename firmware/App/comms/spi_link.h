@@ -37,6 +37,9 @@ typedef struct {
     uint32_t rearm_fails;
     uint32_t turnaround_max_us; /**< NSS rising to DRDY high, worst case */
     uint32_t turnaround_last_us;
+    /* Turnaround broken down (worst case of each step, us): NSS rising -> link task running, waiting for the
+     * SPI completion callback, parse + handle + build the response, re-arm DMA + DRDY */
+    uint32_t t_wake_max, t_wait_max, t_build_max, t_arm_max;
     /* Snapshot taken at the last short transfer, before the abort (diagnosis) */
     uint32_t short_sr;          /**< SPI1->SR */
     uint32_t short_cr1;         /**< SPI1->CR1 (bit 0 SPE) */
