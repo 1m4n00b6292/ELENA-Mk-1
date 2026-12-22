@@ -24,8 +24,8 @@ typedef enum {
     P_CMD_STALE_MS,         /* CMD_STALE fault */
     P_HOST_TIMEOUT_MS,      /* HOST_TIMEOUT fault */
     P_DRV_OFFLINE_MS,       /* DRVn_OFFLINE fault */
-    P_VBUS_LOW_V,           /* VBUS_LOW fault */
-    P_VBUS_HIGH_V,          /* VBUS_HIGH fault */
+    P_VBUS_LOW_V,           /* "uvlo": VBUS_LOW fault, 0 = off. Must stay below P_VBUS_HIGH_V */
+    P_VBUS_HIGH_V,          /* "ovp": VBUS_HIGH fault, 0 = off */
     P_TILT_MAX_DEG,         /* TILT fault */
     P_TILT_TIME_MS,
     P_IMU_ACCEL_FS,         /* 0 16 g, 1 8 g, 2 4 g, 3 2 g (applied at the next boot) */
@@ -40,7 +40,8 @@ typedef enum {
     P_COUNT
 } param_id_t;
 
-typedef enum { PRM_OK = 0, PRM_UNKNOWN = 1, PRM_RANGE = 2, PRM_READONLY = 3, PRM_ARMED = 4 } prm_status_t;
+typedef enum { PRM_OK = 0, PRM_UNKNOWN = 1, PRM_RANGE = 2, PRM_READONLY = 3, PRM_ARMED = 4,
+               PRM_CONFLICT = 5 /* uvlo would not be below ovp */ } prm_status_t;
 
 typedef struct {
     const char *name;
@@ -54,7 +55,7 @@ void params_init(void);
 
 float          param_get(param_id_t id);
 prm_status_t   param_get_checked(uint16_t id, float *value);
-/** Set in RAM. Range-checked. Use params_save() to keep it across a reboot. */
+/** Set in RAM. Checks the range and that uvlo stays below ovp. Use params_save() to keep it across a reboot. */
 prm_status_t   param_set(uint16_t id, float value);
 const param_info_t *param_info(uint16_t id);   /**< NULL for an unknown id */
 void           params_defaults(void);          /**< RAM only */
@@ -71,6 +72,9 @@ uint32_t params_save_count(void);
 bool params_save_one(param_id_t id, float value);
 
 /* ---- pure helpers, also used by tests/host ---- */
+/** Take over a whole stored table. A value out of today's range gets its default, and so do uvlo and ovp
+ *  together if they contradict each other. */
+void params_load(const float stored[P_COUNT]);
 #define PARAMS_MAGIC     0x50524D31u   /* "PRM1" */
 #define PARAMS_COUNT_MIN 16u           /* table size of the first released firmware (0.4.0, 0.5.0) */
 #define PARAMS_BLOB_LEN  ((16u + 4u * (uint32_t)P_COUNT + 2u + 15u) & ~15u)   /* header + values + crc, padded to 16 */

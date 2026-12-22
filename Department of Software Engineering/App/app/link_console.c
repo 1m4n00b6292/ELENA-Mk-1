@@ -29,8 +29,8 @@ void link_console_help(void)
               "  param [list]              all parameters with range, default and unit\n"
               "  param get <id|name>\n"
               "  param set <id|name> <value>   RAM only until 'param save'\n"
-              "  protect                   protection limits and live values: uvlo, ovp, ocp, ocp_time, otp_drv, otp_mot\n"
-              "  protect <name> <value|off>    set one and save it, e.g. protect uvlo 21.5\n"
+              "  protect                   protection limits next to the live values; change one with e.g.\n"
+              "                            param set ovp 29 (also uvlo, ocp, ocp_time, otp_drv, otp_mot; 0 = off)\n"
               "  param save | defaults     write to flash | load defaults into RAM\n"
               "L5 control:\n"
               "  arm | disarm              motors may move only while ARMED (console must own motion: ctl uart)\n"
@@ -88,14 +88,6 @@ static void print_test_mode(unsigned mask)
 
 void link_console_boot_notice(void) { print_test_mode((unsigned)param_get(P_DRV_FITTED)); }
 
-static void save_one(param_id_t id, float value)
-{
-    if (params_save_one(id, value)) { uart_puts("saved\n"); }
-    else if (params_invalid()) {
-        uart_puts("set, but NOT saved: no valid parameter block in flash. Check 'param list', then 'param save'\n");
-    } else { uart_puts("set, but the flash write FAILED: it is lost at the next reboot\n"); }
-}
-
 static uint8_t fitted_now(void)
 {
     ctl_snap_t c;
@@ -119,7 +111,10 @@ static void cmd_drvset(int argc, char **argv)
             }
         }
         if (control_is_armed()) { uart_puts("refused while ARMED, disarm first\n"); return; }
-        save_one(P_DRV_FITTED, (float)mask);
+        if (params_save_one(P_DRV_FITTED, (float)mask)) { uart_puts("saved\n"); }
+        else if (params_invalid()) {
+            uart_puts("set, but NOT saved: no valid parameter block in flash. Check 'param list', then 'param save'\n");
+        } else { uart_puts("set, but the flash write FAILED: it is lost at the next reboot\n"); }
         vTaskDelay(pdMS_TO_TICKS(400));                /* an added driver has 300 ms to answer */
     }
     ctl_snap_t c;
@@ -429,7 +424,8 @@ static void print_param(int i)
 
 static void cmd_param(int argc, char **argv)
 {
-    static const char *const st[] = { "ok", "unknown id", "out of range", "read-only", "refused while armed" };
+    static const char *const st[] = { "ok", "unknown id", "out of range", "read-only", "refused while armed",
+                                      "refused, uvlo must be below ovp" };
     const char *sub = argc >= 2 ? argv[1] : "list";
     if (strcmp(sub, "list") == 0) {
         uart_printf("parameters (flash block %s, saved %lu times)\n",
@@ -473,8 +469,9 @@ static const struct { const char *name; param_id_t id; const char *text; } prot[
 };
 #define PROT_COUNT  (sizeof(prot) / sizeof(prot[0]))
 
-static void print_protect(void)
+static void cmd_protect(int argc)
 {
+    if (argc > 1) { uart_puts("view only, change a limit with: param set <name> <value>\n"); }
     ctl_snap_t c;
     control_snapshot(&c);
     for (unsigned k = 0; k < PROT_COUNT; k++) {
@@ -490,35 +487,6 @@ static void print_protect(void)
     }
 }
 
-static void cmd_protect(int argc, char **argv)
-{
-    if (argc == 1) { print_protect(); return; }
-    unsigned k = 0;
-    while (k < PROT_COUNT && strcmp(argv[1], prot[k].name) != 0) { k++; }
-    if (argc != 3 || k == PROT_COUNT) {
-        uart_puts("usage: protect | protect <uvlo|ovp|ocp|ocp_time|otp_drv|otp_mot> <value|off>\n");
-        return;
-    }
-    const param_id_t id = prot[k].id;
-    const param_info_t *p = param_info((uint16_t)id);
-    float v = 0.0f;
-    if (strcmp(argv[2], "off") != 0) {
-        char *end;
-        v = strtof(argv[2], &end);
-        if (end == argv[2] || *end) { uart_puts("value is not a number\n"); return; }
-    } else if (id == P_OCP_TIME_MS) { uart_puts("use 'protect ocp off'\n"); return; }
-    if (!(v >= p->min && v <= p->max)) {
-        uart_printf("out of range: %ld..%ld %s\n", (long)p->min, (long)p->max, p->unit);
-        return;
-    }
-    const float low  = id == P_VBUS_LOW_V  ? v : param_get(P_VBUS_LOW_V);
-    const float high = id == P_VBUS_HIGH_V ? v : param_get(P_VBUS_HIGH_V);
-    if (high > 0.0f && low >= high) { uart_puts("refused: uvlo must be below ovp\n"); return; }
-    if (control_is_armed()) { uart_puts("refused while ARMED, disarm first\n"); return; }
-    save_one(id, v);
-    print_protect();
-}
-
 bool link_console_execute(int argc, char **argv)
 {
     if      (strcmp(argv[0], "link") == 0)    { cmd_link(argc, argv); }
@@ -526,7 +494,7 @@ bool link_console_execute(int argc, char **argv)
                                                 uart_printf("link monitor %s\n", monitor ? "on" : "off"); }
     else if (strcmp(argv[0], "status") == 0)  { cmd_status(); }
     else if (strcmp(argv[0], "param") == 0)   { cmd_param(argc, argv); }
-    else if (strcmp(argv[0], "protect") == 0) { cmd_protect(argc, argv); }
+    else if (strcmp(argv[0], "protect") == 0) { cmd_protect(argc); }
     else if (strcmp(argv[0], "arm") == 0)     { cmd_arm(true); }
     else if (strcmp(argv[0], "disarm") == 0)  { cmd_arm(false); }
     else if (strcmp(argv[0], "estop") == 0)   { (void)control_estop(); uart_puts("E-STOP sent to all drivers\n"); }

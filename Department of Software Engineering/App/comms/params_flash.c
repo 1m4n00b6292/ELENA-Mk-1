@@ -12,7 +12,6 @@
 #include "task.h"
 
 float *params_values_rw(void);
-const param_info_t *params_table(void);
 
 #define PARAMS_ADDR   (FLASH_BASE + FLASH_SIZE - FLASH_SECTOR_SIZE)
 
@@ -23,7 +22,6 @@ extern uint32_t _sidata, _sdata, _edata;   /* linker script: .data initialisers 
 
 void params_init(void)
 {
-    float *v = params_values_rw();
     uint8_t blob[PARAMS_BLOB_LEN];
     params_defaults();
     const uint32_t image_end = (uint32_t)&_sidata + ((uint32_t)&_edata - (uint32_t)&_sdata);
@@ -31,11 +29,7 @@ void params_init(void)
     memcpy(blob, (const void *)PARAMS_ADDR, sizeof(blob));
     float tmp[P_COUNT];
     if (params_blob_parse(blob, tmp, &stored_count)) {
-        for (unsigned i = 0; i < P_COUNT; i++) {
-            /* re-check ranges: a value saved by an older table may be out of today's range */
-            if (param_set((uint16_t)i, tmp[i]) != PRM_OK) { v[i] = params_table()[i].def; }
-        }
-        v[P_TABLE_VERSION] = params_table()[P_TABLE_VERSION].def;
+        params_load(tmp);
         invalid = false;
     } else {
         stored_count = 0;

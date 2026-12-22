@@ -69,6 +69,23 @@ int main(void)
     CHECK("block from a newer table -> rejected", !params_blob_parse(blob, back, &cnt));
     CHECK("set drv_fitted 3 -> OK, 16 -> RANGE", param_set(P_DRV_FITTED, 3.0f) == PRM_OK && param_set(P_DRV_FITTED, 16.0f) == PRM_RANGE);
 
+    /* uvlo must stay below ovp (defaults 20 / 30) */
+    params_defaults();
+    CHECK("set uvlo 30 with ovp 30 -> CONFLICT, value kept", param_set(P_VBUS_LOW_V, 30.0f) == PRM_CONFLICT && param_get(P_VBUS_LOW_V) == 20.0f);
+    CHECK("set ovp 20 with uvlo 20 -> CONFLICT, value kept", param_set(P_VBUS_HIGH_V, 20.0f) == PRM_CONFLICT && param_get(P_VBUS_HIGH_V) == 30.0f);
+    CHECK("ovp 0 (off) -> OK, then any uvlo", param_set(P_VBUS_HIGH_V, 0.0f) == PRM_OK && param_set(P_VBUS_LOW_V, 35.0f) == PRM_OK);
+    CHECK("ovp back on below uvlo -> CONFLICT", param_set(P_VBUS_HIGH_V, 30.0f) == PRM_CONFLICT);
+    param_set(P_VBUS_HIGH_V, 40.0f);
+    memcpy(back, params_values_rw(), sizeof(back));
+    params_defaults();
+    params_load(back);
+    CHECK("load uvlo 35 / ovp 40, both above the default ovp -> kept", param_get(P_VBUS_LOW_V) == 35.0f && param_get(P_VBUS_HIGH_V) == 40.0f);
+    back[P_VBUS_HIGH_V] = 25.0f; back[P_TRACK_WIDTH_MM] = 5.0f; back[P_WHEEL_DIAM_MM] = 160.0f; back[P_TABLE_VERSION] = 9.0f;
+    params_load(back);
+    CHECK("load uvlo 35 / ovp 25 -> both defaults", param_get(P_VBUS_LOW_V) == 20.0f && param_get(P_VBUS_HIGH_V) == 30.0f);
+    CHECK("... out of range -> default, good value kept, version fixed", param_get(P_TRACK_WIDTH_MM) == 400.0f &&
+          param_get(P_WHEEL_DIAM_MM) == 160.0f && param_get(P_TABLE_VERSION) == 1.0f);
+
     printf(failures ? "%d FAILED\n" : "ALL PASS\n", failures);
     return failures ? 1 : 0;
 }

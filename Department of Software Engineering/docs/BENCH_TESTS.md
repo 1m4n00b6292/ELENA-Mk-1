@@ -773,9 +773,9 @@ Result:
 
 ### L5-8 Bus voltage
 
-1. `param set vbus_low 25` (the emulator reports 24.00 V): `VBUS_LOW` after 100 ms, FAULT.
-2. `param set vbus_low 20`, `clear` → DISARMED. `param set vbus_high 23` → `VBUS_HIGH`, FAULT.
-   `param set vbus_high 30`, `clear`.
+1. `param set uvlo 25` (the emulator reports 24.00 V): `VBUS_LOW` after 100 ms, FAULT.
+2. `param set uvlo 20`, `clear` → DISARMED. `param set ovp 23` → `VBUS_HIGH`, FAULT.
+   `param set ovp 30`, `clear`.
 3. Do not `param save` the test values.
 
 - [ ] Both limits trip and clear.
@@ -858,12 +858,13 @@ Result:
 With the emulator (24 V, driver 35 °C, no motor sensor, small made-up current).
 
 1. `protect`: uvlo 20, ovp 30, ocp / otp_drv / otp_mot `off`, live voltage, current and driver temperature.
-2. `protect uvlo 35` → refused (not below ovp). `protect ovp 99` → out of range.
-3. `protect uvlo 25` → `saved`, then `status`: `VBUS_LOW`, FAULT. `protect uvlo 20`, `clear` → DISARMED.
-4. `protect otp_drv 30` → `DRV_OVERTEMP` after 0.5 s. `protect otp_drv off`, `clear`.
-5. `protect ocp 0.3`, `ctl uart`, `arm`, `drive 500 0 3` → `OVERCURRENT`, FAULT, brake (the emulator reports about
-   0.6 A at 64 rpm). While ARMED `protect` can show but not set. `protect ocp off`, `clear`.
-6. Set the real limits for your battery, motors and drivers, `reboot`, `protect`: the values are still there.
+2. `param set uvlo 35` → refused, uvlo must be below ovp. `param set ovp 15` → the same. `param set ovp 99` → out of range.
+3. `param set uvlo 25`, `status`: `VBUS_LOW`, FAULT. `param set uvlo 20`, `clear` → DISARMED.
+4. `param set otp_drv 30` → `DRV_OVERTEMP` after 0.5 s. `param set otp_drv 0`, `clear`.
+5. `param set ocp 0.3`, `ctl uart`, `arm`, `drive 500 0 3` → `OVERCURRENT`, FAULT, brake (the emulator reports about
+   0.6 A at 64 rpm). `param set ocp 0`, `clear`.
+6. Pi: `elena_link.py set uvlo 35` → `CONFLICT`, value unchanged.
+7. Set the real limits for your battery, motors and drivers, `param save`, `reboot`, `protect`: they are still there.
 
 - [ ] Each limit trips, clears, and survives a reboot.
 

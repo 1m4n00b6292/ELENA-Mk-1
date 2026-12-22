@@ -43,13 +43,13 @@ TNAME = {v: k for k, v in T.items()}
 KEY_ARM, KEY_SAVE, KEY_REBOOT = 0x4D52, 0x5356, 0x5242
 ACK = ["OK", "BAD_CRC", "UNKNOWN_TYPE", "BAD_LEN", "REFUSED", "BAD_KEY", "SHORT"]
 STATE = ["BOOT", "DISARMED", "ARMED", "ESTOP", "FAULT"]
-PSTAT = ["OK", "UNKNOWN", "RANGE", "READONLY", "ARMED"]
+PSTAT = ["OK", "UNKNOWN", "RANGE", "READONLY", "ARMED", "CONFLICT"]
 FAULTS = {3: "IMU_FAIL", 4: "DRV1_OFFLINE", 5: "DRV2_OFFLINE", 6: "DRV3_OFFLINE", 7: "DRV4_OFFLINE",
           8: "DRV1_FAULT", 9: "DRV2_FAULT", 10: "DRV3_FAULT", 11: "DRV4_FAULT", 12: "CAN_BUS_OFF",
           13: "CAN_ERR_PASSIVE", 18: "WDT_RESET", 19: "PARAM_INVALID",
           20: "OVERCURRENT", 21: "DRV_OVERTEMP", 22: "MOTOR_OVERTEMP"}
 PARAM_NAMES = ["table_version", "track_width", "wheel_diam", "enc_cpr", "max_wheel_rpm", "accel_max",
-               "cmd_stale", "host_timeout", "drv_offline", "vbus_low", "vbus_high", "tilt_max",
+               "cmd_stale", "host_timeout", "drv_offline", "uvlo", "ovp", "tilt_max",
                "tilt_time", "imu_accel_fs", "imu_gyro_fs", "wheel_invert",
                "drv_fitted", "ocp", "ocp_time", "otp_drv", "otp_mot"]
 
@@ -211,7 +211,7 @@ def print_param(r):
         print("no PARAM_REPLY")
         return
     name = PARAM_NAMES[r["id"]] if r["id"] < len(PARAM_NAMES) else "?"
-    print(f"  {r['id']:2d} {name:<15} {r['value']:g}  [{PSTAT[r['status']] if r['status'] < 5 else r['status']}]")
+    print(f"  {r['id']:2d} {name:<15} {r['value']:g}  [{PSTAT[r['status']] if r['status'] < len(PSTAT) else r['status']}]")
 
 
 def selftest():

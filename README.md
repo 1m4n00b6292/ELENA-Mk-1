@@ -230,7 +230,7 @@ WHEEL_SPEED and WHEEL_DUTY are answered `REFUSED`; ESTOP and CLEAR_FAULTS go str
 | 50 | motor_i[4] | u8, 0.1 A magnitude |
 | 54 | vbus | u16, 10 mV |
 
-**PARAM_REPLY (`0x81`)**: id (u16), status (0 OK, 1 UNKNOWN, 2 RANGE, 3 READONLY, 4 ARMED), value (f32).
+**PARAM_REPLY (`0x81`)**: id (u16), status (0 OK, 1 UNKNOWN, 2 RANGE, 3 READONLY, 4 ARMED, 5 CONFLICT = uvlo not below ovp), value (f32).
 
 **Fault bits** set at L4: 3 IMU_FAIL, 4–7 DRV1–4_OFFLINE, 8–11 DRV1–4_FAULT, 12 CAN_BUS_OFF, 13 CAN_ERR_PASSIVE,
 18 WDT_RESET, 19 PARAM_INVALID. Protection (see [Protection limits](#protection-limits)): 15 VBUS_LOW, 16 VBUS_HIGH,
@@ -262,7 +262,7 @@ results and a `>` prompt. Type `help` for the full list.
 | Wheel drivers (raw, refused while armed) | `drv [clear]`, `drvspeed <n> <rpm> [s]`, `drvduty <n> <%> [s]`, `drvctl enable\|disable\|estop\|clear [n]`, `drvenc <n>`, `drvparam <n> read <idx> \| write <idx> <value> \| save` |
 | Pi link (L4) | `link [clear\|raw]`, `linkmon`, `status` |
 | Control (L5) | `arm`, `disarm`, `estop`, `clear [hexmask]`, `drive <vx mm/s> <wz mrad/s> [s]`, `wheel <n> <rpm> [s]`, `wheels <rpm1> <rpm2> <rpm3> <rpm4> [s]`, `drvset [all\|none\|<n> ...]` (fitted drivers, see [Test mode](#test-mode-fewer-than-four-drivers)), `ctl [spi\|uart]` (which link owns motion), `stream <hz>` (CSV) |
-| Parameters (L4) | `param [list]`, `param get <id\|name>`, `param set <id\|name> <value>`, `param save`, `param defaults`, `protect [<name> <value\|off>]` |
+| Parameters (L4) | `param [list]`, `param get <id\|name>`, `param set <id\|name> <value>`, `param save`, `param defaults`, `protect` (limits next to live values) |
 
 ### Test mode: fewer than four drivers
 
@@ -321,8 +321,8 @@ A block saved by an older firmware with fewer parameters is still read: new para
 | 6 | cmd_stale | 200 | 20–2000 | ms |
 | 7 | host_timeout | 500 | 50–5000 | ms |
 | 8 | drv_offline | 30 | 10–1000 | ms |
-| 9 | vbus_low | 20 | 0–40 | V |
-| 10 | vbus_high | 30 | 0–40 | V |
+| 9 | uvlo | 20 | 0–40 | V |
+| 10 | ovp | 30 | 0–40 | V |
 | 11 | tilt_max | 30 | 1–90 | deg |
 | 12 | tilt_time | 200 | 0–5000 | ms |
 | 13 | imu_accel_fs | 2 (±4 g) | 0–3 | 0 = 16 g … 3 = 2 g, next boot |
@@ -336,16 +336,17 @@ A block saved by an older firmware with fewer parameters is still read: new para
 
 ### Protection limits
 
-`protect` lists the limits next to the live values; `protect <name> <value>` sets one and saves it at once (refused
-while ARMED), `off` or 0 switches it off. They are ordinary parameters, so the Pi can set them too.
+The limits are ordinary parameters: `param set ovp 29`, then `param save` to keep it. 0 switches a limit off. `uvlo`
+must stay below `ovp`; a value that breaks this is refused, from the console and from the Pi. `protect` lists the
+limits next to the live values.
 
-| Name | Parameter | Trips when | Fault | Reaction |
-| --- | --- | --- | --- | --- |
-| uvlo | vbus_low | bus voltage below it for 100 ms | VBUS_LOW | ramp to zero, FAULT |
-| ovp | vbus_high | bus voltage above it for 100 ms | VBUS_HIGH | brake, FAULT |
-| ocp | ocp, ocp_time | any motor current above it for `ocp_time` | OVERCURRENT | brake, FAULT |
-| otp_drv | otp_drv | any driver hotter for 500 ms | DRV_OVERTEMP | ramp to zero, FAULT |
-| otp_mot | otp_mot | any motor hotter for 500 ms (needs a motor sensor) | MOTOR_OVERTEMP | ramp to zero, FAULT |
+| Parameter | Trips when | Fault | Reaction |
+| --- | --- | --- | --- |
+| uvlo | bus voltage below it for 100 ms | VBUS_LOW | ramp to zero, FAULT |
+| ovp | bus voltage above it for 100 ms | VBUS_HIGH | brake, FAULT |
+| ocp | any motor current above it for `ocp_time` | OVERCURRENT | brake, FAULT |
+| otp_drv | any driver hotter for 500 ms | DRV_OVERTEMP | ramp to zero, FAULT |
+| otp_mot | any motor hotter for 500 ms (needs a motor sensor) | MOTOR_OVERTEMP | ramp to zero, FAULT |
 
 Faults latch until CLEAR_FAULTS. **Current and temperature limits are off until you set them.** The Hat checks values
 the drivers report over CAN, so this backs up each UNIDRIVE's own protection and does not replace it. The raw commands

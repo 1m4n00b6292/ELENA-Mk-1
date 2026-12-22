@@ -18,8 +18,8 @@ static const param_info_t info[P_COUNT] = {
     [P_CMD_STALE_MS]    = { "cmd_stale",       200.0f,        20,    2000,   false, "ms"    },
     [P_HOST_TIMEOUT_MS] = { "host_timeout",    500.0f,        50,    5000,   false, "ms"    },
     [P_DRV_OFFLINE_MS]  = { "drv_offline",     30.0f,         10,    1000,   false, "ms"    },
-    [P_VBUS_LOW_V]      = { "vbus_low",        20.0f,         0,     40,     false, "V"     },
-    [P_VBUS_HIGH_V]     = { "vbus_high",       30.0f,         0,     40,     false, "V"     },
+    [P_VBUS_LOW_V]      = { "uvlo",            20.0f,         0,     40,     false, "V"     },
+    [P_VBUS_HIGH_V]     = { "ovp",             30.0f,         0,     40,     false, "V"     },
     [P_TILT_MAX_DEG]    = { "tilt_max",        30.0f,         1,     90,     false, "deg"   },
     [P_TILT_TIME_MS]    = { "tilt_time",       200.0f,        0,     5000,   false, "ms"    },
     [P_IMU_ACCEL_FS]    = { "imu_accel_fs",    2.0f,          0,     3,      false, "enum"  },
@@ -50,11 +50,29 @@ prm_status_t param_get_checked(uint16_t id, float *value)
     return PRM_OK;
 }
 
+static bool in_range(uint16_t id, float v) { return v >= info[id].min && v <= info[id].max; }   /* false for NaN */
+
+/* 0 switches a limit off, so ovp 0 goes with any uvlo */
+static bool limits_ok(float uvlo, float ovp) { return ovp == 0.0f || uvlo < ovp; }
+
+void params_load(const float stored[P_COUNT])
+{
+    for (uint16_t i = 0; i < P_COUNT; i++) {
+        values[i] = (!info[i].read_only && in_range(i, stored[i])) ? stored[i] : info[i].def;
+    }
+    if (!limits_ok(values[P_VBUS_LOW_V], values[P_VBUS_HIGH_V])) {
+        values[P_VBUS_LOW_V]  = info[P_VBUS_LOW_V].def;
+        values[P_VBUS_HIGH_V] = info[P_VBUS_HIGH_V].def;
+    }
+}
+
 prm_status_t param_set(uint16_t id, float value)
 {
     if (id >= P_COUNT)                                  { return PRM_UNKNOWN; }
     if (info[id].read_only)                             { return PRM_READONLY; }
-    if (!(value >= info[id].min && value <= info[id].max)) { return PRM_RANGE; }   /* also rejects NaN */
+    if (!in_range(id, value))                           { return PRM_RANGE; }
+    if ((id == P_VBUS_LOW_V && !limits_ok(value, values[P_VBUS_HIGH_V])) ||
+        (id == P_VBUS_HIGH_V && !limits_ok(values[P_VBUS_LOW_V], value))) { return PRM_CONFLICT; }
     values[id] = value;
     return PRM_OK;
 }
@@ -94,4 +112,3 @@ bool params_blob_parse(const uint8_t b[PARAMS_BLOB_LEN], float v[P_COUNT], uint3
 
 /* Used by params_flash.c */
 float *params_values_rw(void) { return values; }
-const param_info_t *params_table(void) { return info; }
