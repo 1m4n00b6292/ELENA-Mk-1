@@ -1,8 +1,9 @@
 /**
  * @file    control_task.h
  * @brief   L5 control task (priority 5, every 10 ms): reads drivers, IMU, CAN and SPI link state, runs the
- *          control core (App/control/ctl_core.c) and sends SPEED_CMD to all four drivers at 100 Hz, with MODE
- *          coast or brake when nothing may move, so the drivers always see a live master.
+ *          control core (App/control/ctl_core.c) and sends SPEED_CMD to every fitted driver
+ *          (parameter drv_fitted) at 100 Hz, with MODE coast or brake when nothing may move, so the drivers
+ *          always see a live master.
  *
  * Commands come from the SPI link (link_app.c) and the console (link_console.c). They are thread safe.
  */
@@ -18,11 +19,14 @@ typedef struct {
     uint8_t  state;
     uint32_t faults;
     uint8_t  drv_online;
+    uint8_t  drv_fitted;        /* drivers in use, bit n-1. Not 0x0F = test mode */
     int16_t  wheel_spd[4];      /* 0.1 rpm, measured */
     int32_t  wheel_pos[4];
     uint8_t  motor_i[4];        /* 0.1 A */
-    uint16_t vbus;              /* 10 mV */
+    uint16_t vbus;              /* 10 mV, from the first fitted driver that reports it */
     /* for the console */
+    float    i_max_a;           /* highest of the fitted drivers, compared with the protection limits */
+    float    t_drv_max_c, t_mot_max_c;  /* CTL_T_NONE = no reading */
     uint8_t  mode;
     int16_t  setpoint[4];
     float    tilt_deg, vx_mm_s, wz_rad_s;

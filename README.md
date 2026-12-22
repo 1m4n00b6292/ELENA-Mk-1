@@ -9,7 +9,7 @@ Raspberry Pi (developed against a Pi 5) and the robot's low-level hardware:
 - The board takes a **24 V-class supply** and generates 5 V (also fed to the Pi) and 3.3 V on board.
 
 The firmware runs on **FreeRTOS** and is built in layers (L1 BSP → L2 RTOS + bus drivers → L3 device drivers →
-L4 Pi link + parameters → L5 control). The current version is **0.5.0 (L5)**: the control task arms the robot, turns twist commands into
+L4 Pi link + parameters → L5 control). The current version is **0.5.1 (L5)**: the control task arms the robot, turns twist commands into
 wheel speeds with ramps, and runs the fault manager. The math behind it is written up in
 [`Department of Software Engineering/docs/control_math.html`](Department%20of%20Software%20Engineering/docs/control_math.html).
 
@@ -123,12 +123,12 @@ STM32CubeMX project (`ELENA_Mk1_FW_V1.ioc`) with CMake, HAL, and a vendored **Fr
 Pure code (`spi_proto.c`, `unidrive_proto.c`, `params.c`, `crc_sw.c`) has no HAL or RTOS dependency and is unit
 tested on a PC.
 
-### Tasks (firmware 0.5.0)
+### Tasks (firmware 0.5.1)
 
 | Task | Priority | Job |
 | --- | --- | --- |
 | `link` | 6 | SPI1 slave link to the Pi: validate each frame, answer, re-arm DMA, raise DRDY |
-| `ctrl` | 5 | Every 10 ms: state machine (DISARMED / ARMED / FAULT / ESTOP), twist → wheel rpm with ramps, fault manager, send SPEED_CMD to all four drivers |
+| `ctrl` | 5 | Every 10 ms: state machine (DISARMED / ARMED / FAULT / ESTOP), twist → wheel rpm with ramps, fault manager, send SPEED_CMD to every fitted driver |
 | `imu` | 4 | Poll the ICM-42688-P at 1 kHz, publish the latest sample, re-check WHO_AM_I every 100 ms |
 | `canrx` | 3 | Hand each received CAN frame to the UNIDRIVE driver |
 | `boot` | 2 | Start bus drivers, load parameters, run the self-test, start the other tasks, then run the console shell |
@@ -155,7 +155,6 @@ with `selftest`.
 | `CFG_CMD_STALE_MS` | Ramp to zero when the newest drive command is older than this |
 | `CFG_FAULT_RESET` | After a CPU fault: 1 = reset, 0 = halt and blink LED_3 so a debugger can attach |
 | `CFG_TRAP_DIV_BY_ZERO` | Trap integer divide by zero as a UsageFault |
-| `CFG_DRV_EXPECTED_MASK` | Which wheel driver nodes must be present (0x0F = all four) |
 | `CFG_LED_UART_RX` | LED_2 also flickers on console RX (normally LED_2 = ARMED) |
 | `CFG_TEST_FAULT`, `CFG_TEST_IWDG` | Bench-only: deliberate BusFault / hang 5 s after boot |
 
@@ -231,10 +230,11 @@ WHEEL_SPEED and WHEEL_DUTY are answered `REFUSED`; ESTOP and CLEAR_FAULTS go str
 | 50 | motor_i[4] | u8, 0.1 A magnitude |
 | 54 | vbus | u16, 10 mV |
 
-**PARAM_REPLY (`0x81`)**: id (u16), status (0 OK, 1 UNKNOWN, 2 RANGE, 3 READONLY, 4 ARMED), value (f32).
+**PARAM_REPLY (`0x81`)**: id (u16), status (0 OK, 1 UNKNOWN, 2 RANGE, 3 READONLY, 4 ARMED, 5 CONFLICT = uvlo not below ovp), value (f32).
 
 **Fault bits** set at L4: 3 IMU_FAIL, 4–7 DRV1–4_OFFLINE, 8–11 DRV1–4_FAULT, 12 CAN_BUS_OFF, 13 CAN_ERR_PASSIVE,
-18 WDT_RESET, 19 PARAM_INVALID.
+18 WDT_RESET, 19 PARAM_INVALID. Protection (see [Protection limits](#protection-limits)): 15 VBUS_LOW, 16 VBUS_HIGH,
+20 OVERCURRENT, 21 DRV_OVERTEMP, 22 MOTOR_OVERTEMP.
 
 ### Pi setup
 
@@ -261,8 +261,22 @@ results and a `>` prompt. Type `help` for the full list.
 | CAN | `cantx <id> [bytes]`, `canburst <n>`, `canmon`, `canping [count] [n]`, `canmode normal\|silent\|loop`, `canrecover` |
 | Wheel drivers (raw, refused while armed) | `drv [clear]`, `drvspeed <n> <rpm> [s]`, `drvduty <n> <%> [s]`, `drvctl enable\|disable\|estop\|clear [n]`, `drvenc <n>`, `drvparam <n> read <idx> \| write <idx> <value> \| save` |
 | Pi link (L4) | `link [clear\|raw]`, `linkmon`, `status` |
-| Control (L5) | `arm`, `disarm`, `estop`, `clear [hexmask]`, `drive <vx mm/s> <wz mrad/s> [s]`, `wheel <n> <rpm> [s]`, `ctl [spi\|uart]` (which link owns motion), `stream <hz>` (CSV) |
-| Parameters (L4) | `param [list]`, `param get <id\|name>`, `param set <id\|name> <value>`, `param save`, `param defaults` |
+| Control (L5) | `arm`, `disarm`, `estop`, `clear [hexmask]`, `drive <vx mm/s> <wz mrad/s> [s]`, `wheel <n> <rpm> [s]`, `wheels <rpm1> <rpm2> <rpm3> <rpm4> [s]`, `drvset [all\|none\|<n> ...]` (fitted drivers, see [Test mode](#test-mode-fewer-than-four-drivers)), `ctl [spi\|uart]` (which link owns motion), `stream <hz>` (CSV) |
+| Parameters (L4) | `param [list]`, `param get <id\|name>`, `param set <id\|name> <value>`, `param save`, `param defaults`, `protect` (limits next to live values) |
+
+### Test mode: fewer than four drivers
+
+`drvset 1 2` tells the firmware that only drivers 1 and 2 are fitted; `drvset all` goes back to four, `drvset` alone
+shows the setting. It is saved in flash at once (parameter `drv_fitted`) and survives a reboot, so **run `drvset all`
+before using the robot**. The console prints a `TEST MODE` warning at boot, on `arm` and in `status`. The Pi is not
+warned in telemetry; it can read parameter 16.
+
+- Only fitted drivers are enabled on ARM, get SPEED_CMD and are checked for faults. If one of them drops out, the
+  others brake as usual. E-stop, disable and clear still go to every driver on the bus.
+- The set is refused while ARMED, and a change made while the wheels ramp down waits until they stop.
+- `drive` (DRIVE_TWIST) needs a left (1 or 3) and a right (2 or 4) driver, otherwise it is refused. `wheel` and
+  `wheels` work with any set. WHEEL_SPEED / WHEEL_DUTY values for drivers that are not fitted are ignored.
+- Bus voltage comes from the first fitted driver that reports it.
 
 ---
 
@@ -291,9 +305,10 @@ burst never blocks the caller. A node counts as online if any frame arrived in t
 
 ## Parameters
 
-16 float parameters, shared by SPI (`SET_PARAM` / `GET_PARAM` / `SAVE_PARAMS`) and the console (`param`). Each has a
+21 float parameters, shared by SPI (`SET_PARAM` / `GET_PARAM` / `SAVE_PARAMS`) and the console (`param`). Each has a
 range and a default. They are stored in the last 8 KB flash sector (bank 2) with a CRC; a missing or bad block loads
 the defaults and raises `PARAM_INVALID` until the next successful save. IDs are stable: append only, never renumber.
+A block saved by an older firmware with fewer parameters is still read: new parameters start at their defaults.
 
 | ID | Name | Default | Range | Unit |
 | --- | --- | --- | --- | --- |
@@ -306,13 +321,36 @@ the defaults and raises `PARAM_INVALID` until the next successful save. IDs are 
 | 6 | cmd_stale | 200 | 20–2000 | ms |
 | 7 | host_timeout | 500 | 50–5000 | ms |
 | 8 | drv_offline | 30 | 10–1000 | ms |
-| 9 | vbus_low | 20 | 0–40 | V |
-| 10 | vbus_high | 30 | 0–40 | V |
+| 9 | uvlo | 20 | 0–40 | V |
+| 10 | ovp | 30 | 0–40 | V |
 | 11 | tilt_max | 30 | 1–90 | deg |
 | 12 | tilt_time | 200 | 0–5000 | ms |
 | 13 | imu_accel_fs | 2 (±4 g) | 0–3 | 0 = 16 g … 3 = 2 g, next boot |
 | 14 | imu_gyro_fs | 2 (±500 dps) | 0–4 | 0 = 2000 dps … 4 = 125 dps, next boot |
 | 15 | wheel_invert | 0 | 0–15 | bit mask: invert wheel n direction |
+| 16 | drv_fitted | 15 | 0–15 | bit mask: driver n is fitted (15 = robot, set with `drvset`) |
+| 17 | ocp | 0 (off) | 0–300 | A |
+| 18 | ocp_time | 100 | 0–5000 | ms |
+| 19 | otp_drv | 0 (off) | 0–120 | °C |
+| 20 | otp_mot | 0 (off) | 0–120 | °C |
+
+### Protection limits
+
+The limits are ordinary parameters: `param set ovp 29`, then `param save` to keep it. 0 switches a limit off. `uvlo`
+must stay below `ovp`; a value that breaks this is refused, from the console and from the Pi. `protect` lists the
+limits next to the live values.
+
+| Parameter | Trips when | Fault | Reaction |
+| --- | --- | --- | --- |
+| uvlo | bus voltage below it for 100 ms | VBUS_LOW | ramp to zero, FAULT |
+| ovp | bus voltage above it for 100 ms | VBUS_HIGH | brake, FAULT |
+| ocp | any motor current above it for `ocp_time` | OVERCURRENT | brake, FAULT |
+| otp_drv | any driver hotter for 500 ms | DRV_OVERTEMP | ramp to zero, FAULT |
+| otp_mot | any motor hotter for 500 ms (needs a motor sensor) | MOTOR_OVERTEMP | ramp to zero, FAULT |
+
+Faults latch until CLEAR_FAULTS. **Current and temperature limits are off until you set them.** The Hat checks values
+the drivers report over CAN, so this backs up each UNIDRIVE's own protection and does not replace it. The raw commands
+`drvspeed` and `drvduty` are not stopped by these limits.
 
 ---
 
@@ -330,7 +368,7 @@ themselves when the cause goes away; several faults are shown one after the othe
 
 | Code | Meaning |
 | --- | --- |
-| 1-1 | Motor driver offline (an expected node not heard for 300 ms) |
+| 1-1 | Motor driver offline (a fitted node not heard for 300 ms) |
 | 1-2 | Motor driver reports FAULT or E-STOP |
 | 2-1 | CAN bus-off |
 | 2-2 | CAN error-passive (frames not ACKed: no other node, cable, termination) |
@@ -384,7 +422,7 @@ Five tests, all must pass:
 | `unidrive` | UNIDRIVE CAN frame packing and parsing |
 | `spi_proto` | SPI frame build/parse, rebuilds the spec's DRIVE_TWIST and TELEMETRY examples byte for byte |
 | `params` | Parameter table, range checks, flash image build/parse |
-| `ctl` | Control core: arming rules, kinematics and saturation, ramps, fault latching and reactions, tilt |
+| `ctl` | Control core: arming rules, kinematics and saturation, ramps, fault latching and reactions, tilt, test mode with fewer drivers |
 
 ---
 

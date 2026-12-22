@@ -588,7 +588,9 @@ void bringup_shell_run(void)
     size_t len = 0;
     char   in[32];
 
-    uart_puts("\nType 'help' for commands.\n> ");
+    uart_puts("\n");
+    link_console_boot_notice();
+    uart_puts("Type 'help' for commands.\n> ");
     for (;;) {
         const size_t n = uart_read(in, sizeof(in), pdMS_TO_TICKS(10));
         for (size_t i = 0; i < n; i++) {

@@ -8,7 +8,7 @@
  *          The number of LONG flashes is the subsystem, the number of SHORT flashes is the problem:
  *
  *            code   pattern            meaning
- *            1-1    long  short        motor driver offline (an expected node not heard for 300 ms)
+ *            1-1    long  short        motor driver offline (a fitted node not heard for 300 ms)
  *            1-2    long  short short  motor driver reports FAULT or E-STOP
  *            2-1    long long short    CAN bus-off
  *            2-2    long long short short  CAN error-passive: frames not ACKed (no other node, cable, termination)

@@ -29,12 +29,16 @@ void link_console_help(void)
               "  param [list]              all parameters with range, default and unit\n"
               "  param get <id|name>\n"
               "  param set <id|name> <value>   RAM only until 'param save'\n"
+              "  protect                   protection limits next to the live values; change one with e.g.\n"
+              "                            param set ovp 29 (also uvlo, ocp, ocp_time, otp_drv, otp_mot; 0 = off)\n"
               "  param save | defaults     write to flash | load defaults into RAM\n"
               "L5 control:\n"
               "  arm | disarm              motors may move only while ARMED (console must own motion: ctl uart)\n"
               "  estop | clear [hexmask]   e-stop (works from any link); clear latched faults whose cause is gone\n"
               "  drive <vx mm/s> <wz mrad/s> [s]   twist; repeated every 50 ms for s seconds (any key stops)\n"
-              "  wheel <n 0-4> <rpm> [s]   wheel speed, bypasses kinematics (n 0 = all four)\n"
+              "  wheel <n 0-4> <rpm> [s]   wheel speed, bypasses kinematics (n 0 = all fitted)\n"
+              "  wheels <rpm1> <rpm2> <rpm3> <rpm4> [s]   a different speed for each wheel\n"
+              "  drvset [all|none|<n> ...] which drivers are fitted, e.g. drvset 1 2 (saved; not all = TEST MODE)\n"
               "  ctl [spi|uart]            which link owns ARM and motion (only while not ARMED)\n"
               "  stream <hz>               CSV line: t,state,faults,vx,wz,rpm1..4,pos1..4,vbus,tilt (0 = off)\n");
 }
@@ -58,6 +62,84 @@ static void hexdump(const char *label, const uint8_t *b)
         uart_printf("%02X ", b[i]);
     }
     uart_puts("\n");
+}
+
+/* ---------------------------------------------------------------- fitted drivers */
+#define ALL_DRIVERS  0x0Fu
+
+/* " 1 2" for mask 0x03, " none" for 0 */
+static void print_nodes(unsigned mask)
+{
+    for (unsigned n = 1; n <= 4u; n++) {
+        if (mask & (1u << (n - 1u))) { uart_printf(" %u", n); }
+    }
+    if (mask == 0u) { uart_puts(" none"); }
+}
+
+static void print_test_mode(unsigned mask)
+{
+    if (mask == ALL_DRIVERS) { return; }
+    unsigned count = 0;
+    for (unsigned n = 0; n < 4u; n++) { count += (mask >> n) & 1u; }
+    uart_printf("*** TEST MODE: %u of 4 drivers fitted:", count);
+    print_nodes(mask);
+    uart_puts(". 'drvset all' before using the robot ***\n");
+}
+
+void link_console_boot_notice(void) { print_test_mode((unsigned)param_get(P_DRV_FITTED)); }
+
+static uint8_t fitted_now(void)
+{
+    ctl_snap_t c;
+    control_snapshot(&c);
+    return c.drv_fitted;
+}
+
+static void cmd_drvset(int argc, char **argv)
+{
+    unsigned mask = 0;
+    if (argc >= 2) {
+        if (argc == 2 && strcmp(argv[1], "all") == 0) { mask = ALL_DRIVERS; }
+        else if (argc == 2 && strcmp(argv[1], "none") == 0) { mask = 0; }
+        else {
+            for (int i = 1; i < argc; i++) {
+                if (argv[i][0] < '1' || argv[i][0] > '4' || argv[i][1] != '\0') {
+                    uart_puts("usage: drvset [all | none | <n 1-4> ...], e.g. drvset 1 2\n");
+                    return;
+                }
+                mask |= 1u << (unsigned)(argv[i][0] - '1');
+            }
+        }
+        if (control_is_armed()) { uart_puts("refused while ARMED, disarm first\n"); return; }
+        if (params_save_one(P_DRV_FITTED, (float)mask)) { uart_puts("saved\n"); }
+        else if (params_invalid()) {
+            uart_puts("set, but NOT saved: no valid parameter block in flash. Check 'param list', then 'param save'\n");
+        } else { uart_puts("set, but the flash write FAILED: it is lost at the next reboot\n"); }
+        vTaskDelay(pdMS_TO_TICKS(400));                /* an added driver has 300 ms to answer */
+    }
+    ctl_snap_t c;
+    control_snapshot(&c);
+    uart_puts("fitted:");
+    print_nodes(c.drv_fitted);
+    uart_puts(", on the bus:");
+    print_nodes(c.drv_online);
+    uart_puts("\n");
+    if (argc >= 2 && c.drv_fitted != mask) { uart_puts("the new set takes effect once the wheels have stopped\n"); }
+    if (c.drv_fitted & ~c.drv_online & ALL_DRIVERS) {
+        uart_puts("fitted but not answering:");
+        print_nodes(c.drv_fitted & ~c.drv_online & ALL_DRIVERS);
+        uart_puts("\n");
+    }
+    if (c.drv_online & ~c.drv_fitted & ALL_DRIVERS) {
+        uart_puts("on the bus but not selected, gets no commands:");
+        print_nodes(c.drv_online & ~c.drv_fitted & ALL_DRIVERS);
+        uart_puts("\n");
+    }
+    if (c.drv_fitted != 0u && !ctl_can_twist(c.drv_fitted)) {
+        uart_puts("'drive' needs a left (1 or 3) and a right (2 or 4) driver. Use 'wheel' or 'wheels'.\n");
+    }
+    print_test_mode(c.drv_fitted);
+    if (c.state == CTL_ST_FAULT) { uart_puts("state FAULT: type 'clear' before 'arm'\n"); }
 }
 
 /* ---------------------------------------------------------------- link */
@@ -146,6 +228,7 @@ static void cmd_status(void)
     uart_printf("state %s, motion owned by %s, drivers online 0x%X, ", ctl_state_name(t.state),
                 c.owner == CTL_SRC_SPI ? "SPI (Pi)" : "UART (console)", t.drv_online);
     print_faults(t.faults);
+    print_test_mode(c.drv_fitted);
     char vx[16], wz[16], tl[16];
     fmt_f(vx, sizeof(vx), c.vx_mm_s);
     fmt_f(wz, sizeof(wz), c.wz_rad_s * 1000.0f);
@@ -177,7 +260,10 @@ static bool any_key(void)
 static void cmd_arm(bool arm)
 {
     const ctl_arm_why_t w = control_arm(CTL_SRC_UART, arm);
-    if (w == ARM_OK) { uart_printf("%s\n", arm ? "ARMED" : "disarming (ramp to zero, then disable)"); }
+    if (w == ARM_OK) {
+        uart_printf("%s\n", arm ? "ARMED" : "disarming (ramp to zero, then disable)");
+        if (arm) { print_test_mode(fitted_now()); }
+    }
     else             { uart_printf("ARM refused: %s\n", ctl_arm_why_name(w)); }
 }
 
@@ -215,9 +301,42 @@ static ctl_result_t send_wheels(void) { return control_wheels(CTL_SRC_UART, d_w)
 static void cmd_drive(int argc, char **argv)
 {
     if (argc < 3) { uart_puts("usage: drive <vx mm/s> <wz mrad/s> [seconds]\n"); return; }
+    if (!ctl_can_twist(fitted_now())) {
+        uart_puts("refused: 'drive' needs a left (1 or 3) and a right (2 or 4) driver, see 'drvset'\n");
+        return;
+    }
     d_vx = (int16_t)atoi(argv[1]);
     d_wz = (int16_t)atoi(argv[2]);
     repeat(send_twist, argc >= 4 ? (unsigned)atoi(argv[3]) : 0u);
+}
+
+/* rpm text -> 0.1 rpm. The control core clamps to max_wheel_rpm. */
+static bool parse_rpm(const char *s, int16_t *out)
+{
+    char *end;
+    const float v = strtof(s, &end) * 10.0f;
+    if (end == s || *end || !(v >= -32767.0f && v <= 32767.0f)) {
+        uart_printf("'%s' is not a valid rpm\n", s);
+        return false;
+    }
+    *out = (int16_t)(v + (v < 0 ? -0.5f : 0.5f));
+    return true;
+}
+
+static void cmd_wheels(int argc, char **argv)
+{
+    if (argc < 5) { uart_puts("usage: wheels <rpm1> <rpm2> <rpm3> <rpm4> [seconds]\n"); return; }
+    const uint8_t fitted = fitted_now();
+    int16_t w[4];
+    for (int i = 0; i < 4; i++) {
+        if (!parse_rpm(argv[i + 1], &w[i])) { return; }
+        if (w[i] != 0 && !(fitted & (1u << i))) {
+            uart_printf("refused: driver %d is not fitted, give it 0 (see 'drvset')\n", i + 1);
+            return;
+        }
+    }
+    memcpy(d_w, w, sizeof(d_w));
+    repeat(send_wheels, argc >= 6 ? (unsigned)atoi(argv[5]) : 0u);
 }
 
 static void cmd_wheel(int argc, char **argv)
@@ -225,8 +344,12 @@ static void cmd_wheel(int argc, char **argv)
     if (argc < 3) { uart_puts("usage: wheel <n 0-4> <rpm> [seconds]\n"); return; }
     const int n = atoi(argv[1]);
     if (n < 0 || n > 4) { uart_puts("n must be 0 (all) or 1..4\n"); return; }
-    const float rpm = strtof(argv[2], NULL);
-    const int16_t v = (int16_t)(rpm * 10.0f + (rpm < 0 ? -0.5f : 0.5f));
+    if (n > 0 && !(fitted_now() & (1u << (n - 1)))) {
+        uart_printf("refused: driver %d is not fitted, see 'drvset'\n", n);
+        return;
+    }
+    int16_t v;
+    if (!parse_rpm(argv[2], &v)) { return; }
     for (int i = 0; i < 4; i++) { d_w[i] = (n == 0 || n == i + 1) ? v : 0; }
     repeat(send_wheels, argc >= 4 ? (unsigned)atoi(argv[3]) : 0u);
 }
@@ -301,7 +424,8 @@ static void print_param(int i)
 
 static void cmd_param(int argc, char **argv)
 {
-    static const char *const st[] = { "ok", "unknown id", "out of range", "read-only", "refused while armed" };
+    static const char *const st[] = { "ok", "unknown id", "out of range", "read-only", "refused while armed",
+                                      "refused, uvlo must be below ovp" };
     const char *sub = argc >= 2 ? argv[1] : "list";
     if (strcmp(sub, "list") == 0) {
         uart_printf("parameters (flash block %s, saved %lu times)\n",
@@ -334,6 +458,35 @@ static void cmd_param(int argc, char **argv)
     }
 }
 
+/* ---------------------------------------------------------------- protection limits */
+static const struct { const char *name; param_id_t id; const char *text; } prot[] = {
+    { "uvlo",     P_VBUS_LOW_V,  "under-voltage, ramp down"      },
+    { "ovp",      P_VBUS_HIGH_V, "over-voltage, brake"           },
+    { "ocp",      P_OCP_A,       "over-current, any motor, brake" },
+    { "ocp_time", P_OCP_TIME_MS, "... for this long"             },
+    { "otp_drv",  P_OTP_DRV_C,   "driver too hot, ramp down"     },
+    { "otp_mot",  P_OTP_MOT_C,   "motor too hot, ramp down"      },
+};
+#define PROT_COUNT  (sizeof(prot) / sizeof(prot[0]))
+
+static void cmd_protect(int argc)
+{
+    if (argc > 1) { uart_puts("view only, change a limit with: param set <name> <value>\n"); }
+    ctl_snap_t c;
+    control_snapshot(&c);
+    for (unsigned k = 0; k < PROT_COUNT; k++) {
+        const param_id_t id = prot[k].id;
+        const float lim = param_get(id);
+        char v[20], now[20] = "-";
+        if (lim == 0.0f && id != P_OCP_TIME_MS) { strcpy(v, "off"); } else { fmt_f(v, sizeof(v), lim); }
+        if ((id == P_VBUS_LOW_V || id == P_VBUS_HIGH_V) && c.vbus) { fmt_f(now, sizeof(now), (float)c.vbus / 100.0f); }
+        if (id == P_OCP_A && c.drv_online) { fmt_f(now, sizeof(now), c.i_max_a); }
+        if (id == P_OTP_DRV_C && c.t_drv_max_c > CTL_T_NONE) { fmt_f(now, sizeof(now), c.t_drv_max_c); }
+        if (id == P_OTP_MOT_C && c.t_mot_max_c > CTL_T_NONE) { fmt_f(now, sizeof(now), c.t_mot_max_c); }
+        uart_printf("  %-9s %8s %-5s now %8s   %s\n", prot[k].name, v, param_info((uint16_t)id)->unit, now, prot[k].text);
+    }
+}
+
 bool link_console_execute(int argc, char **argv)
 {
     if      (strcmp(argv[0], "link") == 0)    { cmd_link(argc, argv); }
@@ -341,12 +494,15 @@ bool link_console_execute(int argc, char **argv)
                                                 uart_printf("link monitor %s\n", monitor ? "on" : "off"); }
     else if (strcmp(argv[0], "status") == 0)  { cmd_status(); }
     else if (strcmp(argv[0], "param") == 0)   { cmd_param(argc, argv); }
+    else if (strcmp(argv[0], "protect") == 0) { cmd_protect(argc); }
     else if (strcmp(argv[0], "arm") == 0)     { cmd_arm(true); }
     else if (strcmp(argv[0], "disarm") == 0)  { cmd_arm(false); }
     else if (strcmp(argv[0], "estop") == 0)   { (void)control_estop(); uart_puts("E-STOP sent to all drivers\n"); }
     else if (strcmp(argv[0], "clear") == 0)   { cmd_clear(argc, argv); }
     else if (strcmp(argv[0], "drive") == 0)   { cmd_drive(argc, argv); }
     else if (strcmp(argv[0], "wheel") == 0)   { cmd_wheel(argc, argv); }
+    else if (strcmp(argv[0], "wheels") == 0)  { cmd_wheels(argc, argv); }
+    else if (strcmp(argv[0], "drvset") == 0)  { cmd_drvset(argc, argv); }
     else if (strcmp(argv[0], "ctl") == 0)     { cmd_ctl(argc, argv); }
     else if (strcmp(argv[0], "stream") == 0)  { cmd_stream(argc, argv); }
     else { return false; }

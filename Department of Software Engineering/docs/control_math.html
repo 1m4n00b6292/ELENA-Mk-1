@@ -158,8 +158,8 @@ code{font:14px ui-monospace,Menlo,Consolas,monospace;background:var(--tint);padd
         <tr><td>HOST_TIMEOUT</td><td>No valid SPI frame for 500 ms (when enabled)</td><td>Ramp to zero, then DISARMED</td></tr>
         <tr><td>DRVn_OFFLINE</td><td>No FEEDBACK for 30 ms</td><td>All wheels brake, FAULT</td></tr>
         <tr><td>DRVn_FAULT</td><td>Driver reports a fault or e-stop</td><td>All wheels brake, FAULT</td></tr>
-        <tr><td>VBUS_LOW</td><td>Under 20 V for 100 ms</td><td>Ramp to zero, FAULT, brake hold</td></tr>
-        <tr><td>VBUS_HIGH, TILT, CAN_BUS_OFF</td><td>Over 30 V; over 30° for 200 ms; bus-off</td><td>Brake, FAULT</td></tr>
+        <tr><td>VBUS_LOW, DRV_OVERTEMP, MOTOR_OVERTEMP</td><td>Under 20 V for 100 ms; over the temperature limit for 500 ms (off by default)</td><td>Ramp to zero, FAULT, brake hold</td></tr>
+        <tr><td>VBUS_HIGH, OVERCURRENT, TILT, CAN_BUS_OFF</td><td>Over 30 V; over the current limit for 100 ms (off by default); over 30° for 200 ms; bus-off</td><td>Brake, FAULT</td></tr>
         <tr><td>ESTOP</td><td>SPI or console e-stop</td><td>CAN e-stop at once, ESTOP</td></tr>
         <tr><td>IMU_FAIL, SPI_CRC_BURST, CAN_ERR_PASSIVE</td><td>No IMU data; over 10 bad frames in 1 s; error passive</td><td>Warning only</td></tr>
       </tbody>

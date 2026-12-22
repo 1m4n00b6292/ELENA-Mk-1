@@ -3,6 +3,7 @@
  * @brief   L5 control task, see control_task.h.
  */
 #include "control_task.h"
+#include <math.h>
 #include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
@@ -19,6 +20,7 @@
 
 #define PRIO_CONTROL   (tskIDLE_PRIORITY + 5)
 #define STACK_CONTROL  512u
+#define UD_ALL_NODES   0x0Fu
 
 static ctl_t             ctl;
 static SemaphoreHandle_t lock;
@@ -38,6 +40,10 @@ static void load_params(ctl_params_t *p)
     p->drv_offline_ms  = param_get(P_DRV_OFFLINE_MS);
     p->vbus_low_v      = param_get(P_VBUS_LOW_V);
     p->vbus_high_v     = param_get(P_VBUS_HIGH_V);
+    p->ocp_a           = param_get(P_OCP_A);
+    p->ocp_time_ms     = param_get(P_OCP_TIME_MS);
+    p->otp_drv_c       = param_get(P_OTP_DRV_C);
+    p->otp_mot_c       = param_get(P_OTP_MOT_C);
     p->tilt_max_deg    = param_get(P_TILT_MAX_DEG);
     p->tilt_time_ms    = param_get(P_TILT_TIME_MS);
     p->invert_mask     = (uint8_t)param_get(P_WHEEL_INVERT);
@@ -47,9 +53,10 @@ static void gather(ctl_in_t *in, ctl_snap_t *s)
 {
     memset(in, 0, sizeof(*in));
     in->now_ms = time_ms();
-    in->expected_mask = CFG_DRV_EXPECTED_MASK;
+    in->expected_mask = (uint8_t)param_get(P_DRV_FITTED);
     s->drv_online = 0;
     s->vbus = 0;
+    in->t_drv_max_c = in->t_mot_max_c = CTL_T_NONE;
     for (uint8_t n = 1; n <= UD_NODES; n++) {
         ud_node_t d;
         const unsigned i = n - 1u;
@@ -61,10 +68,19 @@ static void gather(ctl_in_t *in, ctl_snap_t *s)
             (d.status.state == UD_ST_FAULT || d.status.state == UD_ST_ESTOP || d.status.faults != 0u)) {
             in->drv_fault_mask |= (uint8_t)(1u << i);
         }
-        if (n == 1u && d.online && d.have_status && d.status_age_ms < 500u) {
-            in->vbus_valid = true;
-            in->vbus_v = (float)d.status.vbus * 0.01f;
-            s->vbus = d.status.vbus;
+        if ((in->expected_mask & (1u << i)) && d.online) {      /* protection inputs, fitted drivers only */
+            if (d.have_status && d.status_age_ms < 500u) {
+                if (!in->vbus_valid) {
+                    in->vbus_valid = true;
+                    in->vbus_v = (float)d.status.vbus * 0.01f;
+                    s->vbus = d.status.vbus;
+                }
+                in->t_drv_max_c = fmaxf(in->t_drv_max_c, (float)d.status.t_drv);
+                in->t_mot_max_c = fmaxf(in->t_mot_max_c, (float)d.status.t_mot);   /* UD_T_MOT_NONE is the lowest value */
+            }
+            if (d.have_fb && d.fb_age_ms < 100u) {
+                in->i_max_a = fmaxf(in->i_max_a, fabsf((float)d.fb.current * 0.01f));
+            }
         }
         s->wheel_spd[i] = d.have_fb ? d.fb.speed : 0;
         int32_t cur = d.fb.current < 0 ? -(int32_t)d.fb.current : d.fb.current;   /* 10 mA */
@@ -72,6 +88,9 @@ static void gather(ctl_in_t *in, ctl_snap_t *s)
         s->motor_i[i] = d.have_fb ? (uint8_t)(cur > 255 ? 255 : cur) : 0u;
         s->wheel_pos[i] = d.enc_pos;
     }
+    s->i_max_a = in->i_max_a;
+    s->t_drv_max_c = in->t_drv_max_c;
+    s->t_mot_max_c = in->t_mot_max_c;
     icm_sample_t imu;
     if (imu_latest(&imu)) {
         const float k = 1.0f / icm42688_acc_lsb_per_g();
@@ -98,8 +117,11 @@ static void send(const ctl_out_t *o)
     if (bypass) { return; }
     if (o->can_ctl & CTL_CAN_CLEAR)   { (void)unidrive_send_control(UD_CTL_CLEAR, 0); }
     if (o->can_ctl & CTL_CAN_DISABLE) { (void)unidrive_send_control(UD_CTL_DISABLE, 0); }
-    if (o->can_ctl & CTL_CAN_ENABLE)  { (void)unidrive_send_control(UD_CTL_ENABLE, 0); }
+    const bool enable = (o->can_ctl & CTL_CAN_ENABLE) != 0u;
+    if (enable && o->fitted == UD_ALL_NODES) { (void)unidrive_send_control(UD_CTL_ENABLE, 0); }
     for (uint8_t n = 1; n <= UD_NODES; n++) {
+        if (!(o->fitted & (1u << (n - 1u)))) { continue; }
+        if (enable && o->fitted != UD_ALL_NODES) { (void)unidrive_send_control(UD_CTL_ENABLE, n); }   /* test mode */
         (void)unidrive_send_speed(n, (ud_mode_t)o->mode, o->setpoint[n - 1u], o->drv_accel_rpm_s, 0);
     }
 }
@@ -128,6 +150,7 @@ static void control_task(void *arg)
         s.state = out.state;
         s.faults = out.faults;
         s.mode = out.mode;
+        s.drv_fitted = out.fitted;
         memcpy(s.setpoint, out.setpoint, sizeof(s.setpoint));
         s.tilt_deg = out.tilt_deg;
         s.vx_mm_s = out.vx_mm_s;
