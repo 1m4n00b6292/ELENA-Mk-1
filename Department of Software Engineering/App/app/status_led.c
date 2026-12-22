@@ -6,8 +6,8 @@
 #include "bsp.h"
 #include "bsp_time.h"
 #include "can_bus.h"
-#include "config.h"
 #include "imu_task.h"
+#include "params.h"
 #include "selftest.h"
 #include "unidrive.h"
 #include "uart_dma.h"
@@ -63,8 +63,9 @@ static uint32_t check_faults(void)
     else if (c.error_passive) { m |= 1u << SL_CAN_PASSIVE; }
 
     if (booted) {
+        const unsigned fitted = (unsigned)param_get(P_DRV_FITTED);
         for (uint8_t n = 1; n <= UD_NODES; n++) {
-            if ((CFG_DRV_EXPECTED_MASK & (1u << (n - 1u))) == 0u) { continue; }
+            if ((fitted & (1u << (n - 1u))) == 0u) { continue; }
             ud_node_t d;
             unidrive_get(n, &d);
             if (!d.online) {

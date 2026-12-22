@@ -48,7 +48,7 @@ typedef enum { CTL_OK = 0, CTL_REFUSED = 1 } ctl_result_t;
 
 /* Why an ARM was refused (for the console) */
 typedef enum {
-    ARM_OK = 0, ARM_NOT_OWNER, ARM_STATE, ARM_FAULTS, ARM_DRIVERS, ARM_PARAMS,
+    ARM_OK = 0, ARM_NOT_OWNER, ARM_STATE, ARM_FAULTS, ARM_DRIVERS, ARM_PARAMS, ARM_NO_DRIVERS,
 } ctl_arm_why_t;
 
 /* Driver output modes (= UNIDRIVE SPEED_CMD MODE) */
@@ -75,11 +75,11 @@ typedef struct {
 
 typedef struct {
     uint32_t now_ms;
-    uint8_t  expected_mask;     /* drivers that must be present (CFG_DRV_EXPECTED_MASK) */
+    uint8_t  expected_mask;     /* fitted drivers, bit n-1 (parameter drv_fitted). Taken over only at standstill */
     uint32_t fb_age_ms[CTL_WHEELS];   /* since the last FEEDBACK, UINT32_MAX = never */
     uint8_t  drv_fault_mask;    /* driver STATUS says fault / e-stop or reports fault bits */
     bool     vbus_valid;
-    float    vbus_v;            /* driver 1 */
+    float    vbus_v;            /* from a fitted driver */
     bool     imu_valid;
     float    acc_g[3];
     bool     can_bus_off, can_err_passive;
@@ -96,6 +96,7 @@ typedef struct {
     uint8_t  mode;              /* CTL_MODE_* for all four wheels */
     int16_t  setpoint[CTL_WHEELS];    /* 0.1 rpm (speed) or 0.01 % (duty), after invert */
     uint16_t drv_accel_rpm_s;   /* SPEED_CMD ACCEL_MAX: backup ramp in the driver */
+    uint8_t  fitted;            /* drivers in use: SPEED_CMD and ENABLE go only to these */
     uint8_t  can_ctl;           /* CTL_CAN_* to send now */
     bool     can_recover;       /* ask the CAN driver to leave bus-off */
     float    tilt_deg;
@@ -109,6 +110,10 @@ typedef struct {
     uint32_t  latched;
     uint32_t  live;             /* self-clearing bits from the last step */
     uint32_t  active;           /* raw conditions from the last step */
+    uint8_t   fitted;           /* drivers in use, frozen while ARMED or ramping down */
+    uint8_t   added;            /* drivers added at the last change: they answer only after a SPEED_CMD, */
+    uint32_t  added_until;      /* so OFFLINE is held back until then */
+    bool      drv_wait;         /* an added driver has not answered yet: ARM refused */
     bool      stopping;         /* ramping down after DISARM / a ramp-type fault */
     /* motion request */
     enum { DM_IDLE = 0, DM_TWIST, DM_WHEEL, DM_DUTY } dm;
@@ -147,6 +152,9 @@ ctl_result_t  ctl_cmd_twist(ctl_t *c, ctl_src_t src, uint32_t now_ms, int16_t vx
 ctl_result_t  ctl_cmd_wheels(ctl_t *c, ctl_src_t src, uint32_t now_ms, const int16_t rpm_x10[CTL_WHEELS]);
 ctl_result_t  ctl_cmd_duty(ctl_t *c, ctl_src_t src, uint32_t now_ms, const int16_t duty[CTL_WHEELS]);
 ctl_result_t  ctl_set_owner(ctl_t *c, ctl_src_t owner);
+
+/** DRIVE_TWIST needs a fitted driver on each side: left (1 or 3) and right (2 or 4). */
+bool ctl_can_twist(uint8_t fitted);
 
 /* ---- pure math, also unit tested ---- */
 /** Twist -> wheel rpm (left, right), scaled down together if either exceeds max_rpm. */

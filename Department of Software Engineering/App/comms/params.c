@@ -25,6 +25,7 @@ static const param_info_t info[P_COUNT] = {
     [P_IMU_ACCEL_FS]    = { "imu_accel_fs",    2.0f,          0,     3,      false, "enum"  },
     [P_IMU_GYRO_FS]     = { "imu_gyro_fs",     2.0f,          0,     4,      false, "enum"  },
     [P_WHEEL_INVERT]    = { "wheel_invert",    0.0f,          0,     15,     false, "mask"  },
+    [P_DRV_FITTED]      = { "drv_fitted",      15.0f,         0,     15,     false, "mask"  },
 };
 
 static float values[P_COUNT];
@@ -75,10 +76,12 @@ void params_blob_build(uint8_t b[PARAMS_BLOB_LEN], const float v[P_COUNT], uint3
 
 bool params_blob_parse(const uint8_t b[PARAMS_BLOB_LEN], float v[P_COUNT], uint32_t *save_count)
 {
-    const uint32_t n = 16u + 4u * P_COUNT;
-    if (get32(&b[0]) != PARAMS_MAGIC || b[4] != (uint8_t)P_COUNT) { return false; }
+    const uint32_t count = b[4];                    /* fewer than P_COUNT: saved by an older firmware */
+    const uint32_t n = 16u + 4u * count;
+    if (get32(&b[0]) != PARAMS_MAGIC || count < PARAMS_COUNT_MIN || count > P_COUNT) { return false; }
     if (crc16_ccitt_sw(b, n) != (uint16_t)(b[n] | (b[n + 1] << 8))) { return false; }
     for (unsigned i = 0; i < P_COUNT; i++) {
+        if (i >= count) { v[i] = info[i].def; continue; }
         const uint32_t u = get32(&b[16 + 4 * i]); memcpy(&v[i], &u, 4);
     }
     *save_count = get32(&b[8]);

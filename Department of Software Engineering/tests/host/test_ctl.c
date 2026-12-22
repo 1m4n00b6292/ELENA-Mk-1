@@ -174,6 +174,52 @@ int main(void)
     step(250);
     CHECK("clears itself after a clean second", !(O.faults & F_SPI_CRC_BURST));
 
+    /* ---- test mode: fewer drivers fitted ---- */
+    T = 100000; ctl_init(&C, &P); healthy(); I.expected_mask = 0x03;
+    I.fb_age_ms[2] = I.fb_age_ms[3] = UINT32_MAX; I.drv_fault_mask = 0x0C;
+    step(110);
+    CHECK("drivers 1+2 fitted, 3+4 missing: no fault, fitted 0x03", O.state == CTL_ST_DISARMED && O.faults == 0 && O.fitted == 0x03);
+    CHECK("... ARM ok", ctl_cmd_arm(&C, CTL_SRC_SPI, true) == ARM_OK);
+    for (int k = 0; k < 6; k++) { ctl_cmd_twist(&C, CTL_SRC_SPI, T, 500, 0, 0); step(10); }
+    CHECK("... drive: setpoints only on 1 and 2", O.setpoint[0] == 637 && O.setpoint[1] == 637 && O.setpoint[2] == 0 && O.setpoint[3] == 0);
+    I.expected_mask = 0x0F; step(1);
+    CHECK("set changed while ARMED: ignored", O.state == CTL_ST_ARMED && O.fitted == 0x03);
+    ctl_cmd_arm(&C, CTL_SRC_SPI, false); I.expected_mask = 0x01; step(1);
+    CHECK("... and while ramping down", O.mode == CTL_MODE_SPEED && O.fitted == 0x03);
+    step(60);
+    CHECK("... taken over once stopped", O.mode == CTL_MODE_COAST && O.fitted == 0x01);
+    CHECK("only driver 1: ARM ok, drive refused", ctl_cmd_arm(&C, CTL_SRC_SPI, true) == ARM_OK &&
+                                                  ctl_cmd_twist(&C, CTL_SRC_SPI, T, 300, 0, 0) == CTL_REFUSED);
+    { const int16_t w[4] = { 600, 600, 600, 600 };
+      for (int k = 0; k < 6; k++) { ctl_cmd_wheels(&C, CTL_SRC_SPI, T, w); step(10); }
+      CHECK("... wheel speeds ok, only wheel 1 gets one", O.setpoint[0] == 600 && O.setpoint[1] == 0 && O.setpoint[2] == 0 && O.setpoint[3] == 0);
+      const int16_t d[4] = { 1000, 1000, 1000, 1000 };
+      ctl_cmd_duty(&C, CTL_SRC_SPI, T, d); step(1);
+      CHECK("... same for duty", O.setpoint[0] == 1000 && O.setpoint[1] == 0 && O.setpoint[3] == 0); }
+    I.fb_age_ms[0] = 40; step(1);
+    CHECK("fitted driver lost in test mode -> FAULT, brake", (O.faults & F_DRV_OFFLINE(1)) && O.state == CTL_ST_FAULT && O.mode == CTL_MODE_BRAKE);
+
+    T = 100000; ctl_init(&C, &P); healthy(); I.expected_mask = 0x03; step(110);
+    ctl_cmd_arm(&C, CTL_SRC_SPI, true);
+    { const int16_t w[4] = { 600, 600, 0, 0 };
+      for (int k = 0; k < 6; k++) { ctl_cmd_wheels(&C, CTL_SRC_SPI, T, w); step(10); }
+      CHECK("one wheel per side at 60 rpm = 471 mm/s, not half", NEAR(O.vx_mm_s, 471.24f, 0.1f) && NEAR(O.wz_rad_s, 0, 1e-3f)); }
+
+    T = 100000; ctl_init(&C, &P); healthy(); I.expected_mask = 0x03; step(110);
+    I.expected_mask = 0x07; I.fb_age_ms[2] = UINT32_MAX; step(2);
+    CHECK("driver 3 added, no answer yet: no fault, but ARM refused", O.state == CTL_ST_DISARMED && ctl_cmd_arm(&C, CTL_SRC_SPI, true) == ARM_DRIVERS);
+    I.fb_age_ms[2] = 5; step(1);
+    CHECK("... it answers: ARM ok", ctl_cmd_arm(&C, CTL_SRC_SPI, true) == ARM_OK);
+    ctl_cmd_arm(&C, CTL_SRC_SPI, false); step(2);
+    I.expected_mask = 0x0F; I.fb_age_ms[3] = UINT32_MAX; step(35);
+    CHECK("driver 4 added, silent for 300 ms -> DRV4_OFFLINE", (O.faults & F_DRV_OFFLINE(4)) && O.state == CTL_ST_FAULT);
+    I.expected_mask = 0x07; step(1); ctl_cmd_clear(&C, 0xFFFFFFFFu); step(1);
+    CHECK("... taken out again + CLEAR -> DISARMED", O.state == CTL_ST_DISARMED && O.faults == 0);
+    I.expected_mask = 0; step(1);
+    CHECK("no drivers fitted: ARM refused", ctl_cmd_arm(&C, CTL_SRC_SPI, true) == ARM_NO_DRIVERS);
+    CHECK("drive needs a left and a right driver", ctl_can_twist(0x03) && ctl_can_twist(0x06) && ctl_can_twist(0x0F) &&
+                                                   !ctl_can_twist(0x05) && !ctl_can_twist(0x0A) && !ctl_can_twist(0x08));
+
     printf(failures ? "%d FAILED\n" : "ALL PASS\n", failures);
     return failures ? 1 : 0;
 }

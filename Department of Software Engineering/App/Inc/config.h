@@ -11,7 +11,7 @@
 
 /* ---------------------------------------------------------------- Build info */
 
-#define FW_VERSION_STR              "0.5.0"   /* 0.1 L1 BSP, 0.2 L2 RTOS + bus drivers, 0.3 L3 device drivers, 0.4 L4 Pi link + params, 0.5 L5 control */
+#define FW_VERSION_STR              "0.5.1"   /* 0.1 L1 BSP, 0.2 L2 RTOS + bus drivers, 0.3 L3 device drivers, 0.4 L4 Pi link + params, 0.5 L5 control */
 
 /* ---------------------------------------------------------------- Faults (L1 BSP) */
 
@@ -27,9 +27,7 @@
  *  Needs CFG_IWDG_ENABLE 1. Same as the shell command `wdtstall`, but needs no UART input. */
 #define CFG_TEST_IWDG               0
 
-/** Motor drivers that must be on the bus (bit 0 = node 1 ... bit 3 = node 4). A missing one shows LED_3
- *  blink code 1-1. Set 0 on a bench with no drivers or emulator, so the code does not hide others. */
-#define CFG_DRV_EXPECTED_MASK       0x0Fu
+/* Which motor drivers must be on the bus is a saved parameter now (drv_fitted): console command `drvset`. */
 
 #define CFG_LED_UART_RX             1   /* 1: LED_2 flashes on every byte received on the UART console (until L5 uses LED_2 for ARMED) */
 

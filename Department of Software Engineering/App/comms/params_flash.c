@@ -46,10 +46,10 @@ void params_init(void)
 bool params_invalid(void) { return invalid; }
 uint32_t params_save_count(void) { return stored_count; }
 
-bool params_save(void)
+static bool write_block(const float *v)
 {
     static uint8_t blob[PARAMS_BLOB_LEN] __attribute__((aligned(16)));
-    params_blob_build(blob, params_values_rw(), stored_count + 1u);
+    params_blob_build(blob, v, stored_count + 1u);
 
     const uint32_t sectors_per_bank = FLASH_BANK_SIZE / FLASH_SECTOR_SIZE;
     FLASH_EraseInitTypeDef er = {
@@ -77,4 +77,16 @@ bool params_save(void)
         invalid = false;
     }
     return ok;
+}
+
+bool params_save(void) { return write_block(params_values_rw()); }
+
+bool params_save_one(param_id_t id, float value)
+{
+    if (param_set((uint16_t)id, value) != PRM_OK) { return false; }
+    float v[P_COUNT];
+    uint32_t cnt;
+    if (invalid || !params_blob_parse((const uint8_t *)PARAMS_ADDR, v, &cnt)) { return false; }
+    v[id] = value;
+    return write_block(v);
 }

@@ -149,7 +149,7 @@ in the frame spec.
    ```
 3. LED_1 blinks at 1 Hz. LED_3: off if every check passes and the four drivers (or the F103 emulator) are on the
    bus. With no drivers it starts blinking code 1-1 (one long, one short) 3 s after boot; that is expected, see L3-9.
-   Set `CFG_DRV_EXPECTED_MASK 0` in `config.h` to silence it on a bench without drivers.
+   Type `drvset none` to silence it on a bench without drivers.
 
 - [ ] Every line PASS. (The CAN checks run in internal loopback, so they pass with no bus attached.)
 - [ ] If the IMU is not fitted, only the WHO_AM_I line fails (reads 0x00 or 0xFF) and LED_3 blinks code 3-1
@@ -486,7 +486,7 @@ Typing with D3 dark: nothing reaches the pin (wire, connector, adapter). D3 flic
 sees data but the receiver does not take it (firmware or USART). `stat` shows `PB15 edges` and `receiver running`.
 
 The first check is 3 s after boot, to give the IMU and drivers time to come up. Drivers expected on the bus:
-`CFG_DRV_EXPECTED_MASK` in `config.h` (default `0x0F`, all four).
+parameter `drv_fitted`, set with `drvset` (default all four).
 
 1. Everything connected, F103 `emu 0 on`, IMU on 3.3 V. After 3 s LED_3 is off, `faults` says `No active fault`.
 2. Pull the IMU's CS wire: within a second LED_3 blinks 3 long, 1 short, repeating. `faults` shows 3-1 ACTIVE.
@@ -663,11 +663,11 @@ Result: 2026-12-01, 0.4.0, PASS. Nothing lost on SPI, CAN or the IMU with all th
 Files: `App/control/ctl_core.*` (pure C: kinematics, ramps, tilt, faults, state machine), `App/app/control_task.*`
 (100 Hz task, priority 5), `App/app/link_app.c` (SPI commands now go to the control task), new console commands in
 `App/app/link_console.c`, `tools/pi_link/elena_link.py` (`arm`, `disarm`, `drive`, `wheels`, `teleop`).
-Firmware version `0.5.0`. The equations are in the control write-up (`docs/control_math.html`, open it in a browser).
+Firmware version `0.5.1`. The equations are in the control write-up (`docs/control_math.html`, open it in a browser).
 
 What changes for you:
 
-- The control task sends SPEED_CMD to all four drivers **all the time** (100 Hz), MODE coast while DISARMED, brake
+- The control task sends SPEED_CMD to every fitted driver **all the time** (100 Hz), MODE coast while DISARMED, brake
   in FAULT / ESTOP. So `drv` shows `tx` counters climbing even when nothing moves, and the drivers never hit their
   own command timeout.
 - **Only one link owns motion** (`ctl spi` default, `ctl uart` for the console). ESTOP, CLEAR and disarm work
@@ -694,7 +694,7 @@ Numbers to expect with the defaults (D = 150 mm, W = 400 mm): 1 rpm = 7.854 mm/s
 
 ### L5-1 Boot and idle output
 
-1. Flash, reset. Banner `0.5.0`, self-test passes. `top`: new task `ctrl`, stacks fine.
+1. Flash, reset. Banner `0.5.1`, self-test passes. `top`: new task `ctrl`, stacks fine.
 2. After 2 s: `status` says `state DISARMED, motion owned by SPI (Pi)`, faults none (or only PARAM_INVALID if you
    never saved, `param save` once), `output: mode coast`, `control step max` under 100 µs.
 3. `drv`: all four nodes `online yes`, `disabled`, `tx` counters rising about 100 per second each.
@@ -826,5 +826,29 @@ On the real robot, wheels off the ground: `ctl uart`, `arm`, `wheel 1 20 2`, the
 `param set wheel_invert 10` then `drive 300 0 2` gives setpoints +, -, +, - (check with `status`); set it back to 0.
 
 - [ ] All four wheels turn forward for a positive command.
+
+Result:
+
+### L5-13 Test mode with fewer drivers
+
+Lift the wheels off the ground if real drivers are connected. Emulator: `emu 0 off`, `emu 1 on`, `emu 2 on`.
+
+1. Flash 0.5.1 over 0.5.0. `param list`: your saved values are still there, `drv_fitted` is 15, no PARAM_INVALID.
+2. With only drivers 1 and 2 connected: `status` shows `DRV3_OFFLINE DRV4_OFFLINE`, FAULT.
+3. `drvset 1 2` → `saved`, `fitted: 1 2`, the TEST MODE warning and the hint to type `clear`. `clear` → DISARMED.
+   LED_3 no longer shows 1-1.
+4. `ctl uart`, `arm` → `ARMED` plus the warning. `drive 200 0 3`: drivers 1 and 2 turn.
+   Afterwards `drv` twice: `tx-cmd` rises only for 1 and 2.
+5. `wheels 30 -30 0 0 3`: driver 1 forward, driver 2 backward. `wheels 30 30 30 0 3` and `wheel 3 30` → refused.
+6. `drvset all` → refused while ARMED. `disarm`.
+7. `drvset 1`, `arm`, `drive 200 0` → refused (no right wheel). `wheel 1 30 2` works. `disarm`.
+8. `drvset 1 2`, `reboot`: the TEST MODE warning prints above the prompt and there is no DRVn_OFFLINE.
+9. `ctl uart`, `arm`, `wheel 1 30 10`, then disconnect driver 2: FAULT, driver 1 brakes. Reconnect, `clear`.
+10. `drvset 2`: `status` still shows the bus voltage. With all four drivers back: `drvset all`, `clear`, no warning left.
+
+`drvspeed` and `drvduty` on one driver leave the others without commands, so another fitted driver goes OFFLINE
+meanwhile: type `clear` before `arm`.
+
+- [ ] Two drivers arm and drive, the setting survives a reboot, and a lost fitted driver still stops the others.
 
 Result:

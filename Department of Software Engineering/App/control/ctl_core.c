@@ -9,6 +9,8 @@
 #define PI_F            3.14159265f
 #define BOOT_GRACE_MS   1000u   /* drivers and IMU get this long after boot before OFFLINE / IMU_FAIL count */
 #define CLEAR_GRACE_MS  300u    /* after CLEAR_FAULTS: driver STATUS comes at 10 Hz, wait for a fresh one */
+#define ADDED_GRACE_MS  300u    /* a driver just added to the fitted set gets this long to answer */
+#define ALL_FITTED      0x0Fu
 #define VBUS_DEBOUNCE_MS 100u
 #define TILT_TAU_MS     100.0f  /* low-pass on the tilt angle */
 #define SPI_BURST_LIMIT 10u     /* bad frames per 1 s window */
@@ -70,6 +72,7 @@ void ctl_init(ctl_t *c, const ctl_params_t *p)
     c->state = CTL_ST_BOOT;
     c->owner = CTL_SRC_SPI;
     c->first = true;
+    c->fitted = ALL_FITTED;
 }
 
 void ctl_set_params(ctl_t *c, const ctl_params_t *p) { c->p = *p; }
@@ -83,6 +86,20 @@ static void zero_motion(ctl_t *c)
 }
 
 /* ------------------------------------------------------------------ fault detection */
+static bool is_fitted(const ctl_t *c, unsigned i) { return (c->fitted & (1u << i)) != 0u; }
+
+bool ctl_can_twist(uint8_t fitted) { return (fitted & 0x05u) != 0u && (fitted & 0x0Au) != 0u; }
+
+/* The fitted set changes only at standstill, so no driver loses its commands while its wheel turns. */
+static void update_fitted(ctl_t *c, uint8_t mask, uint32_t now)
+{
+    mask &= ALL_FITTED;
+    if (c->state == CTL_ST_ARMED || c->stopping || mask == c->fitted) { return; }
+    c->added = mask & (uint8_t)~c->fitted;
+    c->added_until = now + ADDED_GRACE_MS;
+    c->fitted = mask;
+}
+
 /* true once @p cond has held continuously for @p ms */
 static bool persists(bool *on, uint32_t *since, bool cond, uint32_t now, uint32_t ms)
 {
@@ -113,9 +130,13 @@ static uint32_t detect(ctl_t *c, const ctl_in_t *in, uint32_t dt)
 
     if (!in->imu_valid && booted) { a |= F_IMU_FAIL; }
 
+    c->drv_wait = false;
     for (uint8_t n = 1; n <= CTL_WHEELS; n++) {
-        if (!(in->expected_mask & (1u << (n - 1u)))) { continue; }
-        if (booted && in->fb_age_ms[n - 1u] > (uint32_t)c->p.drv_offline_ms) { a |= F_DRV_OFFLINE(n); }
+        if (!is_fitted(c, n - 1u)) { continue; }
+        if (booted && in->fb_age_ms[n - 1u] > (uint32_t)c->p.drv_offline_ms) {
+            if ((c->added & (1u << (n - 1u))) && (int32_t)(now - c->added_until) < 0) { c->drv_wait = true; }
+            else { a |= F_DRV_OFFLINE(n); }
+        }
         if ((int32_t)(now - c->drv_grace_until) >= 0 && (in->drv_fault_mask & (1u << (n - 1u)))) {
             a |= F_DRV_FAULT(n);
         }
@@ -156,6 +177,14 @@ static uint32_t detect(ctl_t *c, const ctl_in_t *in, uint32_t dt)
 /* ------------------------------------------------------------------ motion */
 static float accel_of(const ctl_t *c) { return c->tgt_accel > 0.0f ? c->tgt_accel : c->p.accel_max; }
 
+/* Mean of one side's two wheels, counting only fitted ones (0 if none). */
+static float side_rpm(const ctl_t *c, unsigned front, unsigned rear)
+{
+    if (!is_fitted(c, front)) { return is_fitted(c, rear) ? c->rpm[rear] : 0.0f; }
+    if (!is_fitted(c, rear))  { return c->rpm[front]; }
+    return 0.5f * (c->rpm[front] + c->rpm[rear]);
+}
+
 /* One ramp step toward the current target (or toward zero when @p to_zero). Fills rpm[] (left/right
  * sign convention: + = robot forward). @return true when everything has reached zero. */
 static bool ramp(ctl_t *c, float dt_s, bool to_zero)
@@ -169,7 +198,7 @@ static bool ramp(ctl_t *c, float dt_s, bool to_zero)
             if (fabsf(c->rpm[i]) > STOP_EPS_RPM) { zero = false; }
         }
         /* keep the twist state in step so a switch back to DRIVE_TWIST does not jump */
-        ctl_rpm_to_twist(&c->p, 0.5f * (c->rpm[0] + c->rpm[2]), 0.5f * (c->rpm[1] + c->rpm[3]), &c->vx, &c->wz);
+        ctl_rpm_to_twist(&c->p, side_rpm(c, 0, 2), side_rpm(c, 1, 3), &c->vx, &c->wz);
         return zero;
     }
     /* twist path (DM_TWIST and DM_IDLE). Linear accel a; angular accel such that each side sees at most a. */
@@ -194,6 +223,7 @@ static void output_speed(const ctl_t *c, ctl_out_t *o)
 {
     o->mode = CTL_MODE_SPEED;
     for (unsigned i = 0; i < CTL_WHEELS; i++) {
+        if (!is_fitted(c, i)) { continue; }     /* setpoint stays 0 */
         float r = c->rpm[i];
         if (c->p.invert_mask & (1u << i)) { r = -r; }
         o->setpoint[i] = to_i16(r * 10.0f);
@@ -207,6 +237,7 @@ void ctl_step(ctl_t *c, const ctl_in_t *in, ctl_out_t *o)
     uint32_t dt = CTL_PERIOD_MS;
     if (c->first) {
         c->first = false;
+        c->fitted = in->expected_mask & ALL_FITTED;
         c->boot_ms = in->now_ms;
         c->spi_win_start = in->now_ms;
         c->spi_win_bad0 = in->spi_bad_total;
@@ -220,6 +251,8 @@ void ctl_step(ctl_t *c, const ctl_in_t *in, ctl_out_t *o)
     }
     c->now_ms = in->now_ms;
     const float dt_s = (float)dt * 0.001f;
+
+    update_fitted(c, in->expected_mask, in->now_ms);
 
     /* --- faults --- */
     c->active = detect(c, in, dt);
@@ -248,6 +281,7 @@ void ctl_step(ctl_t *c, const ctl_in_t *in, ctl_out_t *o)
         if (c->dm == DM_DUTY) {
             o->mode = CTL_MODE_DUTY;
             for (unsigned i = 0; i < CTL_WHEELS; i++) {
+                if (!is_fitted(c, i)) { continue; }
                 int16_t d = stale ? 0 : c->tgt_duty[i];
                 if (c->p.invert_mask & (1u << i)) { d = (int16_t)-d; }
                 o->setpoint[i] = d;
@@ -289,6 +323,7 @@ void ctl_step(ctl_t *c, const ctl_in_t *in, ctl_out_t *o)
 
     o->state = c->state;
     o->faults = c->latched | c->live;
+    o->fitted = c->fitted;
     o->can_ctl = c->pend_can;
     o->can_recover = c->pend_recover;
     c->pend_can = 0;
@@ -311,9 +346,10 @@ ctl_arm_why_t ctl_cmd_arm(ctl_t *c, ctl_src_t src, bool arm)
     if (src != c->owner)                         { return ARM_NOT_OWNER; }
     if (c->state == CTL_ST_ARMED)                { return ARM_OK; }
     if (c->state != CTL_ST_DISARMED)             { return ARM_STATE; }
+    if (c->fitted == 0u)                         { return ARM_NO_DRIVERS; }
     if (c->latched & ARM_BLOCK)                  { return ARM_FAULTS; }
     if (c->active & F_PARAM_INVALID)             { return ARM_PARAMS; }
-    if (c->active & (F_DRV_OFFLINE_ALL | F_DRV_FAULT_ALL)) { return ARM_DRIVERS; }
+    if (c->drv_wait || (c->active & (F_DRV_OFFLINE_ALL | F_DRV_FAULT_ALL))) { return ARM_DRIVERS; }
     zero_motion(c);
     c->state = CTL_ST_ARMED;
     c->pend_can |= CTL_CAN_ENABLE;
@@ -353,7 +389,7 @@ static bool may_drive(const ctl_t *c, ctl_src_t src) { return src == c->owner &&
 
 ctl_result_t ctl_cmd_twist(ctl_t *c, ctl_src_t src, uint32_t now, int16_t vx, int16_t wz_mrad, uint16_t accel)
 {
-    if (!may_drive(c, src)) { return CTL_REFUSED; }
+    if (!may_drive(c, src) || !ctl_can_twist(c->fitted)) { return CTL_REFUSED; }
     if (c->dm == DM_DUTY) { zero_motion(c); }
     c->dm = DM_TWIST;
     c->tgt_vx = (float)vx;
@@ -417,6 +453,7 @@ const char *ctl_arm_why_name(ctl_arm_why_t w)
 {
     static const char *const n[] = { "ok", "this link does not own motion (see 'ctl')", "not DISARMED",
                                      "latched faults, CLEAR_FAULTS first", "a driver is offline or faulted",
-                                     "parameters invalid, save them first" };
-    return (unsigned)w < 6u ? n[w] : "?";
+                                     "parameters invalid, save them first",
+                                     "no drivers selected (see 'drvset')" };
+    return (unsigned)w < 7u ? n[w] : "?";
 }
