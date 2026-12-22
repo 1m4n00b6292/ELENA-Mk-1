@@ -220,6 +220,39 @@ int main(void)
     CHECK("drive needs a left and a right driver", ctl_can_twist(0x03) && ctl_can_twist(0x06) && ctl_can_twist(0x0F) &&
                                                    !ctl_can_twist(0x05) && !ctl_can_twist(0x0A) && !ctl_can_twist(0x08));
 
+    /* ---- protection limits ---- */
+    fresh(); I.i_max_a = 200; I.t_drv_max_c = 120; I.t_mot_max_c = 120; step(100);
+    CHECK("OCP and OTP limits 0 = off: no fault", O.faults == 0);
+    { ctl_params_t q = P; q.ocp_a = 10; q.ocp_time_ms = 100; q.otp_drv_c = 80; q.otp_mot_c = 90;
+      fresh(); ctl_set_params(&C, &q); I.t_drv_max_c = 40; I.t_mot_max_c = CTL_T_NONE;
+      ctl_cmd_arm(&C, CTL_SRC_SPI, true); step(1);
+      I.i_max_a = 12; step(5); I.i_max_a = 9; step(1); I.i_max_a = 12; step(5);
+      CHECK("over-current in two 50 ms peaks: no fault", O.faults == 0 && O.state == CTL_ST_ARMED);
+      step(6);
+      CHECK("over-current for 100 ms -> OVERCURRENT, FAULT, brake", O.faults == F_OVERCURRENT && O.state == CTL_ST_FAULT && O.mode == CTL_MODE_BRAKE);
+      I.i_max_a = 0; step(1);
+      CHECK("... stays latched", (O.faults & F_OVERCURRENT) && ctl_cmd_arm(&C, CTL_SRC_SPI, true) != ARM_OK);
+      ctl_cmd_clear(&C, 0xFFFFFFFFu); step(1);
+      CHECK("... CLEAR -> DISARMED", O.faults == 0 && O.state == CTL_ST_DISARMED);
+
+      fresh(); ctl_set_params(&C, &q); I.t_drv_max_c = 40; I.t_mot_max_c = CTL_T_NONE;
+      ctl_cmd_arm(&C, CTL_SRC_SPI, true); step(1);
+      for (int k = 0; k < 5; k++) { ctl_cmd_twist(&C, CTL_SRC_SPI, T, 400, 0, 0); step(10); }
+      I.t_drv_max_c = 85;
+      for (int k = 0; k < 5; k++) { ctl_cmd_twist(&C, CTL_SRC_SPI, T, 400, 0, 0); step(10); }
+      CHECK("driver over 80 C for 490 ms: not yet", O.faults == 0);
+      step(2);
+      CHECK("... 500 ms -> DRV_OVERTEMP, FAULT, ramping", O.faults == F_DRV_OVERTEMP && O.state == CTL_ST_FAULT && O.mode == CTL_MODE_SPEED);
+      step(60);
+      CHECK("... then brake hold", O.mode == CTL_MODE_BRAKE);
+      ctl_cmd_clear(&C, 0xFFFFFFFFu); step(1);
+      CHECK("CLEAR while still hot: stays FAULT", O.state == CTL_ST_FAULT);
+      I.t_drv_max_c = 60; I.t_mot_max_c = 95; step(60); ctl_cmd_clear(&C, F_DRV_OVERTEMP); step(1);
+      CHECK("motor over 90 C -> MOTOR_OVERTEMP", O.faults == F_MOTOR_OVERTEMP); }
+    { ctl_params_t q = P; q.vbus_high_v = 0; q.vbus_low_v = 0; fresh(); ctl_set_params(&C, &q);
+      step(30); CHECK("OVP and UVLO 0 = off", O.faults == 0); }
+    CHECK("fault names", strcmp(ctl_fault_name(20), "OVERCURRENT") == 0 && strcmp(ctl_fault_name(22), "MOTOR_OVERTEMP") == 0 && strcmp(ctl_fault_name(23), "?") == 0);
+
     printf(failures ? "%d FAILED\n" : "ALL PASS\n", failures);
     return failures ? 1 : 0;
 }

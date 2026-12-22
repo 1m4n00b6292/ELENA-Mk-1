@@ -852,3 +852,19 @@ meanwhile: type `clear` before `arm`.
 - [ ] Two drivers arm and drive, the setting survives a reboot, and a lost fitted driver still stops the others.
 
 Result:
+
+### L5-14 Protection limits
+
+With the emulator (24 V, driver 35 °C, no motor sensor, small made-up current).
+
+1. `protect`: uvlo 20, ovp 30, ocp / otp_drv / otp_mot `off`, live voltage, current and driver temperature.
+2. `protect uvlo 35` → refused (not below ovp). `protect ovp 99` → out of range.
+3. `protect uvlo 25` → `saved`, then `status`: `VBUS_LOW`, FAULT. `protect uvlo 20`, `clear` → DISARMED.
+4. `protect otp_drv 30` → `DRV_OVERTEMP` after 0.5 s. `protect otp_drv off`, `clear`.
+5. `protect ocp 0.3`, `ctl uart`, `arm`, `drive 500 0 3` → `OVERCURRENT`, FAULT, brake (the emulator reports about
+   0.6 A at 64 rpm). While ARMED `protect` can show but not set. `protect ocp off`, `clear`.
+6. Set the real limits for your battery, motors and drivers, `reboot`, `protect`: the values are still there.
+
+- [ ] Each limit trips, clears, and survives a reboot.
+
+Result:

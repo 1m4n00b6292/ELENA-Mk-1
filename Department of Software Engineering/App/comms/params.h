@@ -32,6 +32,11 @@ typedef enum {
     P_IMU_GYRO_FS,          /* 0 2000, 1 1000, 2 500, 3 250, 4 125 dps (next boot) */
     P_WHEEL_INVERT,         /* L5: bit n-1 set = wheel n turns the other way (mirrored motor). Was spare15 */
     P_DRV_FITTED,           /* L5: bit n-1 set = driver n is fitted. 15 = robot, anything else = test mode */
+    /* Protection limits checked by the Hat, 0 = off. UVLO and OVP are P_VBUS_LOW_V and P_VBUS_HIGH_V. */
+    P_OCP_A,                /* OVERCURRENT fault: motor current of any fitted driver */
+    P_OCP_TIME_MS,          /* ... for this long */
+    P_OTP_DRV_C,            /* DRV_OVERTEMP fault */
+    P_OTP_MOT_C,            /* MOTOR_OVERTEMP fault (drivers with a motor sensor) */
     P_COUNT
 } param_id_t;
 

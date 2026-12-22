@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #define CTL_PERIOD_MS       10u
+#define CTL_T_NONE          (-128.0f)
 #define CTL_WHEELS          4u      /* 1 FL, 2 FR, 3 RL, 4 RR; left = 1,3 right = 2,4 */
 
 /* STATE (frame spec) */
@@ -40,6 +41,10 @@ enum { CTL_ST_BOOT = 0, CTL_ST_DISARMED = 1, CTL_ST_ARMED = 2, CTL_ST_ESTOP = 3,
 #define F_TILT              (1u << 17)
 #define F_WDT_RESET         (1u << 18)
 #define F_PARAM_INVALID     (1u << 19)
+#define F_OVERCURRENT       (1u << 20)
+#define F_DRV_OVERTEMP      (1u << 21)
+#define F_MOTOR_OVERTEMP    (1u << 22)
+#define F_COUNT             23u
 
 /* Who sends a command. Only the owner link may ARM and drive; ESTOP and CLEAR work from both. */
 typedef enum { CTL_SRC_SPI = 0, CTL_SRC_UART = 1 } ctl_src_t;
@@ -68,7 +73,9 @@ typedef struct {
     float   cmd_stale_ms;
     float   host_timeout_ms;
     float   drv_offline_ms;
-    float   vbus_low_v, vbus_high_v;
+    float   vbus_low_v, vbus_high_v;    /* UVLO, OVP; 0 = off, like the limits below */
+    float   ocp_a, ocp_time_ms;
+    float   otp_drv_c, otp_mot_c;
     float   tilt_max_deg, tilt_time_ms;
     uint8_t invert_mask;        /* bit n-1: wheel n turns the other way (motor mounted mirrored) */
 } ctl_params_t;
@@ -80,6 +87,9 @@ typedef struct {
     uint8_t  drv_fault_mask;    /* driver STATUS says fault / e-stop or reports fault bits */
     bool     vbus_valid;
     float    vbus_v;            /* from a fitted driver */
+    float    i_max_a;           /* highest motor current magnitude of the fitted drivers */
+    float    t_drv_max_c;       /* hottest fitted driver / motor, CTL_T_NONE = no reading */
+    float    t_mot_max_c;
     bool     imu_valid;
     float    acc_g[3];
     bool     can_bus_off, can_err_passive;
@@ -128,8 +138,8 @@ typedef struct {
     /* fault manager state */
     float     tilt_lpf;
     bool      tilt_init;
-    uint32_t  tilt_since, vlow_since, vhigh_since;
-    bool      tilt_on, vlow_on, vhigh_on;      /* condition present, timing since *_since */
+    uint32_t  tilt_since, vlow_since, vhigh_since, oc_since, tdrv_since, tmot_since;
+    bool      tilt_on, vlow_on, vhigh_on, oc_on, tdrv_on, tmot_on;      /* condition present, timing since *_since */
     uint32_t  drv_grace_until;  /* ignore driver fault reports until then (after CLEAR / ESTOP clear) */
     uint32_t  boot_ms;
     bool      first;

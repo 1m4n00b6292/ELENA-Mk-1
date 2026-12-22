@@ -12,16 +12,18 @@
 #define ADDED_GRACE_MS  300u    /* a driver just added to the fitted set gets this long to answer */
 #define ALL_FITTED      0x0Fu
 #define VBUS_DEBOUNCE_MS 100u
+#define OTP_DEBOUNCE_MS 500u    /* STATUS comes at 10 Hz: ignore a single odd reading */
 #define TILT_TAU_MS     100.0f  /* low-pass on the tilt angle */
 #define SPI_BURST_LIMIT 10u     /* bad frames per 1 s window */
 #define STOP_EPS_RPM    0.5f
 
 /* Which bits latch (stay until CLEAR_FAULTS) and which follow their cause */
 #define LATCH_MASK  (F_HOST_TIMEOUT | F_IMU_FAIL | F_DRV_OFFLINE_ALL | F_DRV_FAULT_ALL | F_CAN_BUS_OFF | \
-                     F_ESTOP | F_VBUS_LOW | F_VBUS_HIGH | F_TILT | F_WDT_RESET)
+                     F_ESTOP | F_VBUS_LOW | F_VBUS_HIGH | F_TILT | F_WDT_RESET | \
+                     F_OVERCURRENT | F_DRV_OVERTEMP | F_MOTOR_OVERTEMP)
 /* Reactions */
-#define BRAKE_MASK  (F_DRV_OFFLINE_ALL | F_DRV_FAULT_ALL | F_VBUS_HIGH | F_TILT | F_CAN_BUS_OFF)
-#define RAMPF_MASK  (F_VBUS_LOW)                  /* ramp to zero, then FAULT (brake hold) */
+#define BRAKE_MASK  (F_DRV_OFFLINE_ALL | F_DRV_FAULT_ALL | F_VBUS_HIGH | F_TILT | F_CAN_BUS_OFF | F_OVERCURRENT)
+#define RAMPF_MASK  (F_VBUS_LOW | F_DRV_OVERTEMP | F_MOTOR_OVERTEMP)   /* ramp to zero, then FAULT (brake hold) */
 #define FAULT_MASK  (BRAKE_MASK | RAMPF_MASK)     /* any of these puts the state machine in FAULT */
 #define ARM_BLOCK   (LATCH_MASK & ~F_IMU_FAIL)    /* IMU_FAIL is a warning only */
 
@@ -149,11 +151,21 @@ static uint32_t detect(ctl_t *c, const ctl_in_t *in, uint32_t dt)
         if (persists(&c->vlow_on, &c->vlow_since, in->vbus_v < c->p.vbus_low_v, now, VBUS_DEBOUNCE_MS)) {
             a |= F_VBUS_LOW;
         }
-        if (persists(&c->vhigh_on, &c->vhigh_since, in->vbus_v > c->p.vbus_high_v, now, VBUS_DEBOUNCE_MS)) {
+        if (persists(&c->vhigh_on, &c->vhigh_since, c->p.vbus_high_v > 0.0f && in->vbus_v > c->p.vbus_high_v, now, VBUS_DEBOUNCE_MS)) {
             a |= F_VBUS_HIGH;
         }
     } else {
         c->vlow_on = c->vhigh_on = false;
+    }
+
+    if (persists(&c->oc_on, &c->oc_since, c->p.ocp_a > 0.0f && in->i_max_a > c->p.ocp_a, now, (uint32_t)c->p.ocp_time_ms)) {
+        a |= F_OVERCURRENT;
+    }
+    if (persists(&c->tdrv_on, &c->tdrv_since, c->p.otp_drv_c > 0.0f && in->t_drv_max_c > c->p.otp_drv_c, now, OTP_DEBOUNCE_MS)) {
+        a |= F_DRV_OVERTEMP;
+    }
+    if (persists(&c->tmot_on, &c->tmot_since, c->p.otp_mot_c > 0.0f && in->t_mot_max_c > c->p.otp_mot_c, now, OTP_DEBOUNCE_MS)) {
+        a |= F_MOTOR_OVERTEMP;
     }
 
     if (in->imu_valid) {
@@ -440,13 +452,14 @@ const char *ctl_state_name(uint8_t st)
 
 const char *ctl_fault_name(unsigned bit)
 {
-    static const char *const n[20] = {
+    static const char *const n[F_COUNT] = {
         "HOST_TIMEOUT", "CMD_STALE", "SPI_CRC_BURST", "IMU_FAIL",
         "DRV1_OFFLINE", "DRV2_OFFLINE", "DRV3_OFFLINE", "DRV4_OFFLINE",
         "DRV1_FAULT", "DRV2_FAULT", "DRV3_FAULT", "DRV4_FAULT",
         "CAN_BUS_OFF", "CAN_ERR_PASSIVE", "ESTOP", "VBUS_LOW", "VBUS_HIGH", "TILT", "WDT_RESET", "PARAM_INVALID",
+        "OVERCURRENT", "DRV_OVERTEMP", "MOTOR_OVERTEMP",
     };
-    return bit < 20u ? n[bit] : "?";
+    return bit < F_COUNT ? n[bit] : "?";
 }
 
 const char *ctl_arm_why_name(ctl_arm_why_t w)

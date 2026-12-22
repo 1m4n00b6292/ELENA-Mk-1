@@ -46,11 +46,12 @@ STATE = ["BOOT", "DISARMED", "ARMED", "ESTOP", "FAULT"]
 PSTAT = ["OK", "UNKNOWN", "RANGE", "READONLY", "ARMED"]
 FAULTS = {3: "IMU_FAIL", 4: "DRV1_OFFLINE", 5: "DRV2_OFFLINE", 6: "DRV3_OFFLINE", 7: "DRV4_OFFLINE",
           8: "DRV1_FAULT", 9: "DRV2_FAULT", 10: "DRV3_FAULT", 11: "DRV4_FAULT", 12: "CAN_BUS_OFF",
-          13: "CAN_ERR_PASSIVE", 18: "WDT_RESET", 19: "PARAM_INVALID"}
+          13: "CAN_ERR_PASSIVE", 18: "WDT_RESET", 19: "PARAM_INVALID",
+          20: "OVERCURRENT", 21: "DRV_OVERTEMP", 22: "MOTOR_OVERTEMP"}
 PARAM_NAMES = ["table_version", "track_width", "wheel_diam", "enc_cpr", "max_wheel_rpm", "accel_max",
                "cmd_stale", "host_timeout", "drv_offline", "vbus_low", "vbus_high", "tilt_max",
                "tilt_time", "imu_accel_fs", "imu_gyro_fs", "wheel_invert",
-               "drv_fitted"]
+               "drv_fitted", "ocp", "ocp_time", "otp_drv", "otp_mot"]
 
 
 def crc16(data: bytes) -> int:

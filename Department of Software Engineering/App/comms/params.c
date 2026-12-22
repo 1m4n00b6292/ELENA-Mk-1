@@ -26,6 +26,10 @@ static const param_info_t info[P_COUNT] = {
     [P_IMU_GYRO_FS]     = { "imu_gyro_fs",     2.0f,          0,     4,      false, "enum"  },
     [P_WHEEL_INVERT]    = { "wheel_invert",    0.0f,          0,     15,     false, "mask"  },
     [P_DRV_FITTED]      = { "drv_fitted",      15.0f,         0,     15,     false, "mask"  },
+    [P_OCP_A]           = { "ocp",             0.0f,          0,     300,    false, "A"     },
+    [P_OCP_TIME_MS]     = { "ocp_time",        100.0f,        0,     5000,   false, "ms"    },
+    [P_OTP_DRV_C]       = { "otp_drv",         0.0f,          0,     120,    false, "degC"  },
+    [P_OTP_MOT_C]       = { "otp_mot",         0.0f,          0,     120,    false, "degC"  },
 };
 
 static float values[P_COUNT];

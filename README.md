@@ -233,7 +233,8 @@ WHEEL_SPEED and WHEEL_DUTY are answered `REFUSED`; ESTOP and CLEAR_FAULTS go str
 **PARAM_REPLY (`0x81`)**: id (u16), status (0 OK, 1 UNKNOWN, 2 RANGE, 3 READONLY, 4 ARMED), value (f32).
 
 **Fault bits** set at L4: 3 IMU_FAIL, 4–7 DRV1–4_OFFLINE, 8–11 DRV1–4_FAULT, 12 CAN_BUS_OFF, 13 CAN_ERR_PASSIVE,
-18 WDT_RESET, 19 PARAM_INVALID.
+18 WDT_RESET, 19 PARAM_INVALID. Protection (see [Protection limits](#protection-limits)): 15 VBUS_LOW, 16 VBUS_HIGH,
+20 OVERCURRENT, 21 DRV_OVERTEMP, 22 MOTOR_OVERTEMP.
 
 ### Pi setup
 
@@ -261,7 +262,7 @@ results and a `>` prompt. Type `help` for the full list.
 | Wheel drivers (raw, refused while armed) | `drv [clear]`, `drvspeed <n> <rpm> [s]`, `drvduty <n> <%> [s]`, `drvctl enable\|disable\|estop\|clear [n]`, `drvenc <n>`, `drvparam <n> read <idx> \| write <idx> <value> \| save` |
 | Pi link (L4) | `link [clear\|raw]`, `linkmon`, `status` |
 | Control (L5) | `arm`, `disarm`, `estop`, `clear [hexmask]`, `drive <vx mm/s> <wz mrad/s> [s]`, `wheel <n> <rpm> [s]`, `wheels <rpm1> <rpm2> <rpm3> <rpm4> [s]`, `drvset [all\|none\|<n> ...]` (fitted drivers, see [Test mode](#test-mode-fewer-than-four-drivers)), `ctl [spi\|uart]` (which link owns motion), `stream <hz>` (CSV) |
-| Parameters (L4) | `param [list]`, `param get <id\|name>`, `param set <id\|name> <value>`, `param save`, `param defaults` |
+| Parameters (L4) | `param [list]`, `param get <id\|name>`, `param set <id\|name> <value>`, `param save`, `param defaults`, `protect [<name> <value\|off>]` |
 
 ### Test mode: fewer than four drivers
 
@@ -304,7 +305,7 @@ burst never blocks the caller. A node counts as online if any frame arrived in t
 
 ## Parameters
 
-17 float parameters, shared by SPI (`SET_PARAM` / `GET_PARAM` / `SAVE_PARAMS`) and the console (`param`). Each has a
+21 float parameters, shared by SPI (`SET_PARAM` / `GET_PARAM` / `SAVE_PARAMS`) and the console (`param`). Each has a
 range and a default. They are stored in the last 8 KB flash sector (bank 2) with a CRC; a missing or bad block loads
 the defaults and raises `PARAM_INVALID` until the next successful save. IDs are stable: append only, never renumber.
 A block saved by an older firmware with fewer parameters is still read: new parameters start at their defaults.
@@ -328,6 +329,27 @@ A block saved by an older firmware with fewer parameters is still read: new para
 | 14 | imu_gyro_fs | 2 (±500 dps) | 0–4 | 0 = 2000 dps … 4 = 125 dps, next boot |
 | 15 | wheel_invert | 0 | 0–15 | bit mask: invert wheel n direction |
 | 16 | drv_fitted | 15 | 0–15 | bit mask: driver n is fitted (15 = robot, set with `drvset`) |
+| 17 | ocp | 0 (off) | 0–300 | A |
+| 18 | ocp_time | 100 | 0–5000 | ms |
+| 19 | otp_drv | 0 (off) | 0–120 | °C |
+| 20 | otp_mot | 0 (off) | 0–120 | °C |
+
+### Protection limits
+
+`protect` lists the limits next to the live values; `protect <name> <value>` sets one and saves it at once (refused
+while ARMED), `off` or 0 switches it off. They are ordinary parameters, so the Pi can set them too.
+
+| Name | Parameter | Trips when | Fault | Reaction |
+| --- | --- | --- | --- | --- |
+| uvlo | vbus_low | bus voltage below it for 100 ms | VBUS_LOW | ramp to zero, FAULT |
+| ovp | vbus_high | bus voltage above it for 100 ms | VBUS_HIGH | brake, FAULT |
+| ocp | ocp, ocp_time | any motor current above it for `ocp_time` | OVERCURRENT | brake, FAULT |
+| otp_drv | otp_drv | any driver hotter for 500 ms | DRV_OVERTEMP | ramp to zero, FAULT |
+| otp_mot | otp_mot | any motor hotter for 500 ms (needs a motor sensor) | MOTOR_OVERTEMP | ramp to zero, FAULT |
+
+Faults latch until CLEAR_FAULTS. **Current and temperature limits are off until you set them.** The Hat checks values
+the drivers report over CAN, so this backs up each UNIDRIVE's own protection and does not replace it. The raw commands
+`drvspeed` and `drvduty` are not stopped by these limits.
 
 ---
 

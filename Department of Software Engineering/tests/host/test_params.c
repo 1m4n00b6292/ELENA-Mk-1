@@ -61,6 +61,7 @@ int main(void)
     CHECK("16-parameter block from 0.5.0 -> accepted", params_blob_parse(blob, back, &cnt) && cnt == 7);
     CHECK("... its values are kept", back[P_TRACK_WIDTH_MM] == 450.0f && back[P_WHEEL_INVERT] == 10.0f);
     CHECK("... drv_fitted gets its default, all four", back[P_DRV_FITTED] == 15.0f);
+    CHECK("... new protection limits start off", back[P_OCP_A] == 0.0f && back[P_OTP_DRV_C] == 0.0f && back[P_OTP_MOT_C] == 0.0f);
     blob[20] ^= 0x01;
     CHECK("... with one flipped bit -> rejected", !params_blob_parse(blob, back, &cnt));
     params_blob_build(blob, params_values_rw(), 7);
